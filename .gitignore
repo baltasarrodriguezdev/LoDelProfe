@@ -17,3 +17,9 @@ logs/
 CREDENCIALES_ADMIN.md
 
 .vercel/
+
+# Datos personales exportados de Instagram y archivos de trabajo locales
+instagram_*_parcial.csv
+*_seguidos_parcial.csv
+*_seguidos_extra_raw.json
+.claude/
