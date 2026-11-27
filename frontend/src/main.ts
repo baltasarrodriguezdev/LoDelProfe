@@ -16,7 +16,8 @@ bootstrapApplication(AppComponent, {
   providers: [
     provideRouter(routes),
     provideHttpClient(withInterceptors([authInterceptor])),
-    provideServiceWorker('ngsw-worker.js', {
+    // Force Chrome to reinstall the worker with the current CSP headers.
+    provideServiceWorker('ngsw-worker.js?v=api-csp-20261127', {
       enabled: !isDevMode(),
       registrationStrategy: 'registerWhenStable:30000'
     }),
