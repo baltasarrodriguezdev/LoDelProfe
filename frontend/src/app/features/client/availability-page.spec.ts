@@ -1,9 +1,10 @@
 import { RealtimeService } from '../../core/realtime';
+import { HttpErrorResponse } from '@angular/common/http';
 import { NEVER } from 'rxjs';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, Subject } from 'rxjs';
+import { defer, of, Subject, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Api, Auth } from '../../core/api';
 import { AdminAgendaStore } from '../admin/admin-agenda-store';
@@ -88,6 +89,29 @@ describe('AvailabilityPage zoneless', () => {
     const { fixture } = await setup(postResponse, false);
 
     expect(fixture.componentInstance.date).toBe(fixture.componentInstance.today);
+  });
+
+  it('recupera los precios después de un 504 sin recargar la página', async () => {
+    const { fixture, api } = await setup(new Subject(), false);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.useFakeTimers();
+    let attempts = 0;
+    api.get.mockImplementation((path: string) => path === '/prices'
+      ? defer(() => ++attempts === 1
+        ? throwError(() => new HttpErrorResponse({ status: 504 }))
+        : of([{ id: 1, durationMinutes: 90, price: 18000, active: true }]))
+      : path === '/courts'
+        ? of([{ id: 1, name: 'Lo del Profe', active: true }])
+        : of({ date: '2026-07-19', durationMinutes: 90, price: 18000, slots: [] }));
+
+    (fixture.componentInstance as any).loadPrices();
+    await vi.advanceTimersByTimeAsync(1500);
+    fixture.detectChanges();
+
+    expect(attempts).toBe(2);
+    expect(fixture.componentInstance.pricesStatus()).toBe('success');
+    expect(fixture.nativeElement.textContent).not.toContain('No pudimos cargar los horarios.');
+    fixture.destroy();
   });
 
   it('sale de Enviando y muestra la solicitud pendiente al abrir WhatsApp', async () => {
