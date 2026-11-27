@@ -1,9 +1,10 @@
 import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { debounceTime, finalize, firstValueFrom, forkJoin, merge } from 'rxjs';
+import { debounceTime, finalize, firstValueFrom, forkJoin, fromEvent, merge, Observable, retry, takeUntil, throwError, timer } from 'rxjs';
 import { Api, Auth } from '../../core/api';
 import { RealtimeEvent, RealtimeService } from '../../core/realtime';
 import { AsyncStatus } from '../../shared/async-state';
@@ -63,7 +64,7 @@ type ModalState = 'confirm' | 'reservationConfirmed' | 'verificationPending' | '
             }
           </div>
         } @else if (availabilityLoadFailed) {
-          <div class="empty turn-empty"><strong>No pudimos cargar los horarios.</strong><span>{{ message }}</span></div>
+          <div class="empty turn-empty"><strong>No pudimos cargar los horarios.</strong><span>{{ message }}</span><button type="button" class="btn ghost justify-self-center" (click)="retryAvailability()">Reintentar</button></div>
         } @else {
           <div class="empty turn-empty"><strong>{{ emptyTitle }}</strong><span>{{ emptyHint }}</span></div>
         }
@@ -246,9 +247,16 @@ export class AvailabilityPage implements OnInit, OnDestroy {
   ngOnInit() {
     this.restorePendingBooking();
     this.loadPrices();
+    merge(fromEvent(window, 'focus'), fromEvent(window, 'online'), fromEvent(document, 'visibilitychange'))
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+        this.retryAvailability();
+      });
     merge(this.realtime.listen(['AVAILABILITY_CHANGED', 'CONFIGURATION_CHANGED']).pipe(debounceTime(120)), this.realtime.poll$()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(change => {
       if (typeof change === 'string') {
         if (this.auth.user() && !this.isPhoneVerified()) void this.auth.refreshSession(true);
+        if (this.pricesStatus() === 'error') { this.loadPrices(); return; }
         // A nextChangeAt refresh may have just completed on this same tick.
         if (Date.now() - this.lastAvailabilityCompleted >= 1000) void this.loadAvailability();
         return;
@@ -277,6 +285,11 @@ export class AvailabilityPage implements OnInit, OnDestroy {
   }
 
   isPhoneVerified() { return this.auth.user()?.phoneVerified === true; }
+
+  retryAvailability() {
+    if (this.pricesStatus() === 'error') this.loadPrices();
+    else if (this.availabilityStatus() === 'error') void this.loadAvailability();
+  }
 
   selectDuration(duration: number) {
     this.duration = duration;
@@ -494,10 +507,11 @@ export class AvailabilityPage implements OnInit, OnDestroy {
     const abortController = new AbortController();
     this.pricesAbort = abortController;
     this.pricesStatus.set('loading');
-    forkJoin({
+    this.message = '';
+    this.retryTransientRead(forkJoin({
       prices: this.api.get<unknown>('/prices', undefined, { noCache: true, abortSignal: abortController.signal }),
       courts: this.api.get<unknown>('/courts', undefined, { noCache: true, abortSignal: abortController.signal })
-    }).pipe(
+    }), abortController.signal).pipe(
       finalize(() => {
         if (requestId === this.pricesRequestId) this.pricesAbort = null;
       })
@@ -564,9 +578,9 @@ export class AvailabilityPage implements OnInit, OnDestroy {
     this.availabilityAbort = abortController;
     this.availabilityStatus.set('loading');
     try {
-      const json = await firstValueFrom(this.api.get<unknown>('/availability', {
+      const json = await firstValueFrom(this.retryTransientRead(this.api.get<unknown>('/availability', {
         date: this.date, duration: this.duration, courtId: this.courtId
-      }, { noCache: true, abortSignal: abortController.signal }));
+      }, { noCache: true, abortSignal: abortController.signal }), abortController.signal));
       if (requestId !== this.availabilityRequestId) return;
       const normalizedSlots = Array.isArray(json)
         ? json
@@ -583,6 +597,7 @@ export class AvailabilityPage implements OnInit, OnDestroy {
       };
       this.scheduleAvailabilityRefresh(this.result.nextChangeAt);
       this.lastAvailabilityCompleted = Date.now();
+      this.message = '';
       this.availabilityStatus.set('success');
       this.resumePendingConfirmation();
     } catch (error) {
@@ -616,7 +631,25 @@ export class AvailabilityPage implements OnInit, OnDestroy {
     const value = error as { name?: string };
     return signal.aborted || value?.name === 'AbortError';
   }
+  private retryTransientRead<T>(request: Observable<T>, signal: AbortSignal): Observable<T> {
+    return request.pipe(
+      retry({
+        count: 2,
+        delay: (error: unknown, attempt: number) => {
+          const status = error instanceof HttpErrorResponse ? error.status : null;
+          return status === 0 || status === 502 || status === 503 || status === 504 || (error as { name?: string })?.name === 'TimeoutError'
+            ? timer(attempt * 1500)
+            : throwError(() => error);
+        }
+      }),
+      takeUntil(fromEvent(signal, 'abort'))
+    );
+  }
   private errorMessage(error: unknown, fallback: string) {
+    const status = error instanceof HttpErrorResponse ? error.status : null;
+    if (status === 0 || status === 502 || status === 503 || status === 504 || (error as { name?: string })?.name === 'TimeoutError') {
+      return 'El servicio tardó en responder. Probá de nuevo en unos segundos.';
+    }
     const value = error as any;
     if (typeof value?.error?.message === 'string') return value.error.message;
     if (typeof value?.message === 'string') return value.message;
