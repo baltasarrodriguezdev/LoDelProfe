@@ -5,6 +5,7 @@ import {
   calculateGamesPositive,
   calculateStandings,
   generateSevenMatchdays,
+  knockoutWinnerPairId,
   pointsForResult,
   SUMA_12_KNOCKOUT,
   validateLeagueResult
@@ -193,6 +194,13 @@ test('avanza automáticamente al ganador al slot eliminatorio indicado', () => {
     { homePairId: 30, awayPairId: null }
   );
   assert.deepEqual(target, { homePairId: 30, awayPairId: 20 });
+});
+
+test('avanza un ganador eliminatorio confirmado sin inventar sets', () => {
+  const source = { homePairId: 14, awayPairId: 7, winnerSide: 'HOME' as const, sets: [], nextSlot: 'HOME' as const };
+  assert.equal(knockoutWinnerPairId(source), 14);
+  assert.deepEqual(advanceKnockoutWinner(source, { homePairId: null, awayPairId: null }), { homePairId: 14, awayPairId: null });
+  assert.throws(() => knockoutWinnerPairId({ ...source, winnerSide: null }), /sin ganador/i);
 });
 
 test('rechaza resultados incompletos, sets imposibles y super tie-break', () => {

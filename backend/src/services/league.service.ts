@@ -4,6 +4,7 @@ import { HttpError } from '../utils/http-error.js';
 import {
   calculateStandings,
   generateSevenMatchdays,
+  knockoutWinnerPairId,
   pointsForResult,
   SUMA_12_KNOCKOUT,
   validateLeagueResult,
@@ -60,6 +61,13 @@ function serializedMatch(match: any, scoring: LeagueScoringRules) {
     } catch {
       // Los borradores incompletos no se exponen como resultados válidos.
     }
+  }
+  if (!result && match.stage !== 'GROUP_STAGE' && match.official && match.winnerSide) {
+    result = {
+      homeSets: null, awaySets: null, homeGames: null, awayGames: null,
+      winnerSide: match.winnerSide, wentToThreeSets: null,
+      homePoints: null, awayPoints: null
+    };
   }
   return {
     id: match.id,
@@ -299,12 +307,6 @@ export async function generateLeagueFixture(leagueId: number, actorId: number, d
   await writeAudit({ actorId, action: 'LEAGUE_FIXTURE_GENERATED', entityType: 'LEAGUE', entityId: leagueId });
 }
 
-function winnerPairId(match: any) {
-  const summary = validateLeagueResult(match.sets);
-  if (summary.winnerSide === null) throw new HttpError(409, 'Un partido sin ganador no puede definir un cruce eliminatorio.');
-  return summary.winnerSide === 'HOME' ? match.homePairId : match.awayPairId;
-}
-
 const r16Seeds: Record<string, { home: [string, number]; away: [string, number] }> = {
   P1: { home: ['A', 1], away: ['B', 8] }, P2: { home: ['B', 4], away: ['A', 5] },
   P3: { home: ['A', 3], away: ['B', 6] }, P4: { home: ['B', 2], away: ['A', 7] },
@@ -342,11 +344,11 @@ export async function reconcileLeagueBracket(leagueId: number, client: PrismaCli
   const knockout = league.matches.filter(match => match.stage !== 'GROUP_STAGE');
   for (const source of knockout.filter(match => match.official && match.status === 'FINISHED')) {
     if (!source.nextMatchId || !source.nextSlot) continue;
-    const winnerId = winnerPairId(source);
+    const winnerId = knockoutWinnerPairId(source);
     const target = knockout.find(match => match.id === source.nextMatchId);
     if (!target) continue;
     const existingId = source.nextSlot === 'HOME' ? target.homePairId : target.awayPairId;
-    if (existingId && existingId !== winnerId && (target.official || target.sets.length)) {
+    if (existingId && existingId !== winnerId && (target.official || target.sets.length || target.winnerSide)) {
       throw new HttpError(409, `No se puede cambiar ${source.code}: ${target.code} ya tiene un resultado cargado.`);
     }
     await client.leagueMatch.update({
@@ -382,7 +384,7 @@ export async function saveLeagueMatchResult(matchId: number, sets: LeagueSetInpu
   if (existing.official && !correctionConfirmed) {
     throw new HttpError(409, 'Este resultado ya es oficial. Confirmá expresamente la corrección.', 'RESULT_CORRECTION_CONFIRMATION_REQUIRED');
   }
-  if (existing.official && existing.nextMatch && (existing.nextMatch.official || existing.nextMatch.sets.length)) {
+  if (existing.official && existing.nextMatch && (existing.nextMatch.official || existing.nextMatch.sets.length || existing.nextMatch.winnerSide)) {
     throw new HttpError(409, `No se puede corregir porque ${existing.nextMatch.code} ya tiene un resultado cargado.`);
   }
   if (existing.official && existing.stage === 'GROUP_STAGE') {
@@ -399,11 +401,51 @@ export async function saveLeagueMatchResult(matchId: number, sets: LeagueSetInpu
         status: 'FINISHED',
         official: false,
         officialAt: null,
+        winnerSide: null,
         updatedById: actorId,
         sets: { create: sets.map((set, index) => ({ setNumber: index + 1, homeGames: set.homeGames, awayGames: set.awayGames })) }
       }
     });
     await writeAudit({ actorId, action: existing.official ? 'LEAGUE_RESULT_CORRECTED' : 'LEAGUE_RESULT_SAVED', entityType: 'LEAGUE_MATCH', entityId: matchId, details: { sets } }, tx);
+    if (existing.official && existing.nextMatchId && existing.nextSlot) {
+      await tx.leagueMatch.update({
+        where: { id: existing.nextMatchId },
+        data: { ...(existing.nextSlot === 'HOME' ? { homePairId: null } : { awayPairId: null }), status: 'PENDING' }
+      });
+    }
+  });
+  await reconcileLeagueBracket(existing.leagueId);
+  return getLeaguePayload(existing.leagueId);
+}
+
+export async function saveLeagueMatchWinner(matchId: number, winnerSide: 'HOME' | 'AWAY', actorId: number, correctionConfirmed = false) {
+  const existing = await prisma.leagueMatch.findUnique({
+    where: { id: matchId },
+    include: { sets: true, nextMatch: { include: { sets: true } } }
+  });
+  if (!existing) throw new HttpError(404, 'Partido no encontrado.');
+  if (existing.stage === 'GROUP_STAGE') throw new HttpError(400, 'Solo los cruces eliminatorios admiten un ganador sin marcador.');
+  if (!existing.homePairId || !existing.awayPairId || existing.homePairId === existing.awayPairId) {
+    throw new HttpError(409, 'El cruce debe tener dos parejas distintas antes de declarar un ganador.');
+  }
+  if (existing.official && existing.winnerSide === winnerSide && !existing.sets.length) return getLeaguePayload(existing.leagueId);
+  if (existing.official && !correctionConfirmed) {
+    throw new HttpError(409, 'Confirmá expresamente la corrección del ganador oficial.', 'RESULT_CORRECTION_CONFIRMATION_REQUIRED');
+  }
+  if (existing.official && existing.nextMatch && (existing.nextMatch.official || existing.nextMatch.sets.length || existing.nextMatch.winnerSide)) {
+    throw new HttpError(409, `No se puede corregir porque ${existing.nextMatch.code} ya tiene un resultado cargado.`);
+  }
+  await prisma.$transaction(async tx => {
+    await tx.leagueMatchSet.deleteMany({ where: { matchId } });
+    await tx.leagueMatch.update({
+      where: { id: matchId },
+      data: { status: 'FINISHED', official: true, officialAt: new Date(), winnerSide, updatedById: actorId }
+    });
+    await writeAudit({
+      actorId, action: existing.official ? 'LEAGUE_WINNER_CORRECTED' : 'LEAGUE_WINNER_CONFIRMED',
+      entityType: 'LEAGUE_MATCH', entityId: matchId,
+      details: { winnerSide, previousWinnerSide: existing.winnerSide, previousSets: existing.sets }
+    }, tx);
     if (existing.official && existing.nextMatchId && existing.nextSlot) {
       await tx.leagueMatch.update({
         where: { id: existing.nextMatchId },
@@ -421,11 +463,11 @@ export async function resetLeagueMatchResult(matchId: number, actorId: number, c
     include: { sets: true, nextMatch: { include: { sets: true } } }
   });
   if (!existing) throw new HttpError(404, 'Partido no encontrado.');
-  if (!existing.sets.length && !existing.official) return getLeaguePayload(existing.leagueId);
+  if (!existing.sets.length && !existing.winnerSide && !existing.official) return getLeaguePayload(existing.leagueId);
   if (existing.official && !correctionConfirmed) {
     throw new HttpError(409, 'Este resultado ya es oficial. Confirmá expresamente que querés quitarlo.', 'RESULT_CORRECTION_CONFIRMATION_REQUIRED');
   }
-  if (existing.official && existing.nextMatch && (existing.nextMatch.official || existing.nextMatch.sets.length)) {
+  if (existing.official && existing.nextMatch && (existing.nextMatch.official || existing.nextMatch.sets.length || existing.nextMatch.winnerSide)) {
     throw new HttpError(409, `No se puede quitar el resultado porque ${existing.nextMatch.code} ya tiene un resultado cargado.`);
   }
   if (existing.official && existing.stage === 'GROUP_STAGE') {
@@ -442,6 +484,7 @@ export async function resetLeagueMatchResult(matchId: number, actorId: number, c
         status: existing.scheduledDate && existing.scheduledTime ? 'SCHEDULED' : 'PENDING',
         official: false,
         officialAt: null,
+        winnerSide: null,
         updatedById: actorId
       }
     });
@@ -450,7 +493,7 @@ export async function resetLeagueMatchResult(matchId: number, actorId: number, c
       action: 'LEAGUE_RESULT_RESET',
       entityType: 'LEAGUE_MATCH',
       entityId: matchId,
-      details: { previousSets: existing.sets, wasOfficial: existing.official }
+      details: { previousSets: existing.sets, previousWinnerSide: existing.winnerSide, wasOfficial: existing.official }
     }, tx);
     if (existing.official && existing.nextMatchId && existing.nextSlot) {
       await tx.leagueMatch.update({
@@ -467,7 +510,11 @@ export async function confirmLeagueMatchResult(matchId: number, actorId: number)
   const match = await prisma.leagueMatch.findUnique({ where: { id: matchId }, include: { sets: { orderBy: { setNumber: 'asc' } } } });
   if (!match) throw new HttpError(404, 'Partido no encontrado.');
   if (!match.homePairId || !match.awayPairId || match.homePairId === match.awayPairId) throw new HttpError(409, 'El partido no tiene dos parejas válidas.');
-  validateLeagueResult(match.sets);
+  if (match.winnerSide && !match.sets.length && match.stage !== 'GROUP_STAGE') {
+    // A knockout winner may be confirmed even when the set scores are unknown.
+  } else {
+    validateLeagueResult(match.sets);
+  }
   await prisma.$transaction(async tx => {
     await tx.leagueMatch.update({ where: { id: matchId }, data: { status: 'FINISHED', official: true, officialAt: new Date(), updatedById: actorId } });
     await writeAudit({ actorId, action: 'LEAGUE_RESULT_CONFIRMED', entityType: 'LEAGUE_MATCH', entityId: matchId }, tx);

@@ -104,7 +104,8 @@ type AdminLeagueTab = 'season' | 'pairs' | 'fixture' | 'results' | 'rules' | 'st
                   <div class="league-result-tools">@if (resultSets.length === 2) { <button type="button" class="link" (click)="addThirdSet()">+ Agregar tercer set</button> } @else { <button type="button" class="link danger-text" (click)="removeThirdSet()">Quitar tercer set</button> }</div>
                   <p class="league-result-help">Marcadores admitidos por set completo: 6–0 a 6–4, 7–5 o 7–6. No se acepta 10–x porque el tercer set no es super tie-break.</p>
                   @if (resultFeedback()) { <p class="league-result-feedback" [class.error]="resultFeedbackError()" role="status">{{ resultFeedback() }}</p> }
-                  <div class="actions">@if (match.sets.length) { <button type="button" class="btn ghost danger-text" [disabled]="saving()" (click)="requestResultReset()">Quitar resultado</button> }<button type="button" class="btn ghost" [disabled]="saving()" (click)="saveResult()">{{ match.official ? 'Corregir resultado' : 'Guardar borrador' }}</button>@if (!match.official) { <button type="button" class="btn primary" [disabled]="saving()" (click)="saveAndConfirmResult()">{{ saving() ? 'Guardando...' : 'Guardar y confirmar' }}</button> }</div>
+                  @if (match.stage !== 'GROUP_STAGE' && !match.official) { <div class="actions"><span>Si no tenés el marcador, declará solo al ganador:</span><button type="button" class="btn ghost" [disabled]="saving()" (click)="declareWinner('HOME')">Ganó {{ match.homePair?.displayName }}</button><button type="button" class="btn ghost" [disabled]="saving()" (click)="declareWinner('AWAY')">Ganó {{ match.awayPair?.displayName }}</button></div> }
+                  <div class="actions">@if (match.sets.length || match.result?.winnerSide) { <button type="button" class="btn ghost danger-text" [disabled]="saving()" (click)="requestResultReset()">Quitar resultado</button> }<button type="button" class="btn ghost" [disabled]="saving()" (click)="saveResult()">{{ match.official ? 'Corregir resultado' : 'Guardar borrador' }}</button>@if (!match.official) { <button type="button" class="btn primary" [disabled]="saving()" (click)="saveAndConfirmResult()">{{ saving() ? 'Guardando...' : 'Guardar y confirmar' }}</button> }</div>
                 </section>
               } @else { <div class="empty">Elegí un partido para cargar o revisar su resultado.</div> }
             </div>
@@ -143,7 +144,7 @@ type AdminLeagueTab = 'season' | 'pairs' | 'fixture' | 'results' | 'rules' | 'st
 
           @if (activeTab() === 'bracket') {
             <div class="league-admin-section-title"><div><span class="eyebrow">ELIMINATORIAS</span><h2>Progresión del cuadro</h2><p>Los ganadores avanzan al confirmar oficialmente cada partido.</p></div></div>
-            <div class="league-admin-bracket">@for (round of leagueData.bracket; track round.stage) { <section><h3>{{ stageLabel(round.stage) }}</h3>@for (match of round.matches; track match.id) { <article><span>{{ match.code }} · {{ match.scheduledDate || 'Fecha pendiente' }} · {{ match.scheduledTime || 'Hora pendiente' }}</span><strong>{{ match.homePair?.displayName || match.homePlaceholder }}</strong><b>vs.</b><strong>{{ match.awayPair?.displayName || match.awayPlaceholder }}</strong>@if (match.official) { <em>{{ match.result?.homeSets }}–{{ match.result?.awaySets }}</em> }</article> }</section> }</div>
+            <div class="league-admin-bracket">@for (round of leagueData.bracket; track round.stage) { <section><h3>{{ stageLabel(round.stage) }}</h3>@for (match of round.matches; track match.id) { <article><span>{{ match.code }} · {{ match.scheduledDate || 'Fecha pendiente' }} · {{ match.scheduledTime || 'Hora pendiente' }}</span><strong>{{ match.homePair?.displayName || match.homePlaceholder }}</strong><b>vs.</b><strong>{{ match.awayPair?.displayName || match.awayPlaceholder }}</strong>@if (match.official) { <em>{{ match.sets.length ? (match.result?.homeSets + '–' + match.result?.awaySets) : 'Ganó ' + (match.result?.winnerSide === 'HOME' ? match.homePair?.displayName : match.awayPair?.displayName) }}</em> }</article> }</section> }</div>
           }
         } @else if (!leagues().length && !showCreate()) {
           <div class="empty"><strong>No hay temporadas creadas.</strong><button type="button" class="btn primary" (click)="showCreate.set(true)">Crear la primera</button></div>
@@ -319,6 +320,17 @@ export class AdminLeaguePage implements OnInit {
   addThirdSet() { if (this.resultSets.length === 2) this.resultSets = [...this.resultSets, { homeGames: null, awayGames: null }]; }
   removeThirdSet() { this.resultSets = this.resultSets.slice(0, 2); }
 
+  declareWinner(winnerSide: 'HOME' | 'AWAY') {
+    const leagueId = this.selectedLeagueId(); const match = this.resultMatch();
+    if (!leagueId || !match || match.stage === 'GROUP_STAGE' || match.official || this.saving()) return;
+    this.runSave(this.api.put<LeaguePayload>(`/admin/leagues/${leagueId}/matches/${match.id}/winner`, { winnerSide }),
+      'Ganador confirmado sin marcador.', data => {
+        this.data.set(data);
+        const updated = data.matches.find(item => item.id === match.id)!;
+        this.editResult(updated);
+      });
+  }
+
   saveResult(correctionConfirmed = false) {
     const leagueId = this.selectedLeagueId(); const match = this.resultMatch(); if (!leagueId || !match) return;
     if (match.official && !correctionConfirmed) { this.correctionPending.set(true); this.dialogError.set(''); return; }
@@ -351,14 +363,14 @@ export class AdminLeaguePage implements OnInit {
 
   requestResultReset() {
     const match = this.resultMatch();
-    if (!match?.sets.length || this.saving()) return;
+    if ((!match?.sets.length && !match?.result?.winnerSide) || this.saving()) return;
     this.dialogError.set('');
     this.resetPending.set(true);
   }
 
   resetResult() {
     const leagueId = this.selectedLeagueId(); const match = this.resultMatch();
-    if (!leagueId || !match || !match.sets.length) return;
+    if (!leagueId || !match || (!match.sets.length && !match.result?.winnerSide)) return;
     this.saving.set(true);
     this.api.post<LeaguePayload>(`/admin/leagues/${leagueId}/matches/${match.id}/result/reset`, { correctionConfirmed: true }).pipe(finalize(() => this.saving.set(false))).subscribe({
       next: data => {

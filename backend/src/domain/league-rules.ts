@@ -174,16 +174,27 @@ export function pointsForResult(summary: LeagueResultSummary, rules: LeagueScori
 }
 
 export function advanceKnockoutWinner(
-  source: { homePairId: number | null; awayPairId: number | null; sets: LeagueSetInput[]; nextSlot: 'HOME' | 'AWAY' | null },
+  source: { homePairId: number | null; awayPairId: number | null; sets: LeagueSetInput[]; winnerSide?: 'HOME' | 'AWAY' | null; nextSlot: 'HOME' | 'AWAY' | null },
   target: { homePairId: number | null; awayPairId: number | null }
 ) {
   if (!source.homePairId || !source.awayPairId || !source.nextSlot) throw new HttpError(409, 'El cruce no está listo para avanzar.');
-  const summary = validateLeagueResult(source.sets);
-  if (summary.winnerSide === null) throw new HttpError(409, 'Un resultado sin ganador no puede avanzar en una eliminatoria.');
-  const winnerId = summary.winnerSide === 'HOME' ? source.homePairId : source.awayPairId;
+  const winnerId = knockoutWinnerPairId(source);
   return source.nextSlot === 'HOME'
     ? { ...target, homePairId: winnerId }
     : { ...target, awayPairId: winnerId };
+}
+
+export function knockoutWinnerPairId(match: {
+  homePairId: number | null; awayPairId: number | null;
+  winnerSide?: 'HOME' | 'AWAY' | null; sets: readonly LeagueSetInput[];
+}) {
+  if (!match.homePairId || !match.awayPairId) throw new HttpError(409, 'El cruce no tiene dos parejas.');
+  if (!match.winnerSide && !match.sets.length) throw new HttpError(409, 'Un resultado sin ganador no puede avanzar en una eliminatoria.');
+  const winnerSide = match.winnerSide && !match.sets.length
+    ? match.winnerSide
+    : validateLeagueResult(match.sets).winnerSide;
+  if (!winnerSide) throw new HttpError(409, 'Un resultado sin ganador no puede avanzar en una eliminatoria.');
+  return winnerSide === 'HOME' ? match.homePairId : match.awayPairId;
 }
 
 export function calculateStandings(pairs: readonly StandingsPair[], matches: readonly StandingsMatch[], rules: LeagueScoringRules) {

@@ -14,6 +14,7 @@ import {
   listLeagues,
   resetLeagueMatchResult,
   saveLeagueMatchResult,
+  saveLeagueMatchWinner,
   updateLeaguePair
 } from '../services/league.service.js';
 import { publishLeagueChange } from '../realtime/events.js';
@@ -227,7 +228,7 @@ router.patch('/:leagueId/matches/:matchId', asyncHandler(async (req, res) => {
     const count = await prisma.leaguePair.count({ where: { leagueId, id: { in: assignedIds } } });
     if (count !== new Set(assignedIds).size) throw new HttpError(400, 'Una pareja asignada no pertenece a esta temporada.');
   }
-  if (data.status === 'FINISHED') validateLeagueResult(match.sets);
+  if (data.status === 'FINISHED' && !(match.stage !== 'GROUP_STAGE' && match.winnerSide && !match.sets.length)) validateLeagueResult(match.sets);
   const updated = await prisma.leagueMatch.update({
     where: { id: matchId },
     data: { ...data, scheduledDate: dateOnly(data.scheduledDate), updatedById: req.auth!.userId }
@@ -244,6 +245,17 @@ router.put('/:leagueId/matches/:matchId/result', asyncHandler(async (req, res) =
   const match = await prisma.leagueMatch.findFirst({ where: { id: matchId, leagueId } });
   if (!match) throw new HttpError(404, 'Partido no encontrado.');
   const payload = await saveLeagueMatchResult(matchId, data.sets, req.auth!.userId, data.correctionConfirmed);
+  await publishLeagueChange(leagueId, matchId);
+  res.json(payload);
+}));
+
+router.put('/:leagueId/matches/:matchId/winner', asyncHandler(async (req, res) => {
+  const leagueId = id(req.params.leagueId);
+  const matchId = id(req.params.matchId);
+  const data = z.object({ winnerSide: z.enum(['HOME', 'AWAY']), correctionConfirmed: z.boolean().default(false) }).strict().parse(req.body);
+  const match = await prisma.leagueMatch.findFirst({ where: { id: matchId, leagueId } });
+  if (!match) throw new HttpError(404, 'Partido no encontrado.');
+  const payload = await saveLeagueMatchWinner(matchId, data.winnerSide, req.auth!.userId, data.correctionConfirmed);
   await publishLeagueChange(leagueId, matchId);
   res.json(payload);
 }));

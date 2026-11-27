@@ -338,6 +338,7 @@ model LeagueMatch {
   awayPlaceholder String? @db.VarChar(120)
   official Boolean @default(false)
   officialAt DateTime?
+  winnerSide LeagueBracketSlot?
   rescheduleNote String? @db.Text
   nextMatchId Int?
   nextMatch LeagueMatch? @relation("LeagueProgression", fields: [nextMatchId], references: [id])
