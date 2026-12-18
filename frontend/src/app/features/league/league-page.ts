@@ -153,7 +153,6 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
         @if (activeTab() === 'bracket') {
           <section>
             <header class="league-page-title"><span class="eyebrow">FASE FINAL</span><h2>El camino al título</h2><p>Resultados definitivos del cuadro eliminatorio.</p></header>
-            <p class="bracket-note">La pareja resaltada ganó el cruce. Los marcadores por sets de esta fase no fueron informados.</p>
             <div class="league-bracket-scroll" tabindex="0" aria-label="Cuadro eliminatorio">
               <div class="league-bracket">
                 @for (round of leagueData.bracket; track round.stage) {
@@ -189,7 +188,6 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
     @media(max-width:680px){.league-hero-inner,.league-content{width:calc(100% - 32px)}.league-hero-inner{padding:45px 0 38px}.league-hero h1{font-size:3.8rem}.league-live{width:100%}.league-tabs>div{padding:0 16px}.league-tabs button{padding:0 13px}.league-content{padding-top:32px}.league-kicker-grid,.league-quick-links,.league-filters{grid-template-columns:1fr}.league-two-columns{gap:32px;margin-top:36px}.league-page-title h2{font-size:3.1rem}.league-zone-card>header{padding:20px}.league-zone-card ol{padding-right:17px;padding-left:17px}.league-score-row{grid-template-columns:minmax(0,1fr) auto 24px;gap:8px}.league-section-title{align-items:start;flex-direction:column}.league-standings-card>header{align-items:start;flex-direction:column;gap:8px}}
   `,
   `
-    .bracket-note{margin:-14px 0 26px;border-left:4px solid var(--color-brand-gold);padding:12px 16px;background:#f5f0e2;color:var(--color-brand-dark);font-size:.88rem;line-height:1.5}
     .league-bracket-scroll{max-width:100%;scrollbar-width:thin;scrollbar-color:#a7ac9b transparent}
     .league-bracket{grid-template-columns:repeat(4,minmax(274px,1fr));gap:18px;min-width:1150px;align-items:center}
     .bracket-round{min-width:0}
@@ -209,7 +207,6 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
     .bracket-final{border:2px solid var(--color-brand-gold);box-shadow:0 9px 22px rgba(31,51,38,.12)}
     .bracket-final>.bracket-match-meta{background:#e8ddbb;color:#435536}
     @media(max-width:760px){
-      .bracket-note{margin-top:-10px;font-size:.82rem}
       .league-bracket-scroll{overflow:visible}
       .league-bracket{display:grid;grid-template-columns:1fr;min-width:0;gap:36px}
       .bracket-round>header{margin-bottom:14px}
