@@ -48,7 +48,7 @@ export function buildBookingNotification(
   const created = type === 'BOOKING_CREATED';
   const reason = booking.cancellationReason ? ` · ${booking.cancellationReason}` : '';
   return {
-    title: created ? 'Nuevo turno reservado' : 'Turno cancelado',
+    title: created ? booking.status === 'PENDING' ? 'Turno pendiente de confirmación' : 'Nuevo turno reservado' : 'Turno cancelado',
     body: created
       ? `${booking.clientName} · ${slot} · ${booking.status === 'PENDING' ? 'Pendiente' : 'Confirmado'}`
       : `${booking.clientName} · ${slot} · Horario liberado${reason}`,
@@ -62,6 +62,25 @@ export function buildPendingUserNotification(user: { id: number; firstName: stri
     title: 'Nuevo usuario pendiente',
     body: `${user.firstName} ${user.lastName} solicitó acceso. Tocá para revisarlo.`,
     tag: `pending-user-${user.id}`,
+    url: '/admin/seguridad'
+  };
+}
+
+export function buildBookingRequestNotification(request: { id: string; startTime: Date; user: { firstName: string; lastName: string } }): AdminNotification {
+  const slot = localDateTime(request.startTime).toFormat('dd/MM · HH:mm');
+  return {
+    title: 'Teléfono por verificar',
+    body: `${request.user.firstName} ${request.user.lastName} solicitó su primer turno para el ${slot}. Revisá su solicitud.`,
+    tag: `booking-request-${request.id}`,
+    url: '/admin/seguridad'
+  };
+}
+
+export function buildPasswordResetNotification(request: { id: string; user: { firstName: string; lastName: string } }): AdminNotification {
+  return {
+    title: 'Recuperación de cuenta pendiente',
+    body: `${request.user.firstName} ${request.user.lastName} pidió recuperar su cuenta anterior.`,
+    tag: `password-reset-${request.id}`,
     url: '/admin/seguridad'
   };
 }
@@ -121,12 +140,12 @@ function webPushPayload(notification: AdminNotification) {
   });
 }
 
-async function sendToAdminDevices(notification: AdminNotification) {
+async function sendToAdminDevices(notification: AdminNotification, roles: Role[] = [Role.ADMIN, Role.SUPERADMIN]) {
   if (!configureWebPush()) return;
   const subscriptions = await prisma.pushSubscription.findMany({
     where: {
       user: {
-        role: { in: [Role.ADMIN, Role.SUPERADMIN] },
+        role: { in: roles },
         active: true,
         isBlocked: false
       }
@@ -188,4 +207,24 @@ export async function notifyPendingUser(userId: number) {
   });
   if (!user || user.role !== Role.CLIENT || user.phoneVerified) return;
   await sendToAdminDevices(buildPendingUserNotification(user));
+}
+
+export async function notifyBookingRequest(requestId: string) {
+  if (!config.webPush.enabled) return;
+  const request = await prisma.bookingRequest.findUnique({
+    where: { id: requestId },
+    select: { id: true, startTime: true, status: true, user: { select: { firstName: true, lastName: true } } }
+  });
+  if (!request || request.status !== 'PENDING') return;
+  await sendToAdminDevices(buildBookingRequestNotification(request), [Role.SUPERADMIN]);
+}
+
+export async function notifyPasswordResetRequest(requestId: string) {
+  if (!config.webPush.enabled) return;
+  const request = await prisma.passwordResetRequest.findUnique({
+    where: { id: requestId },
+    select: { id: true, status: true, user: { select: { firstName: true, lastName: true } } }
+  });
+  if (!request || request.status !== 'PENDING') return;
+  await sendToAdminDevices(buildPasswordResetNotification(request), [Role.SUPERADMIN]);
 }

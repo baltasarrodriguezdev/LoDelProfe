@@ -18,6 +18,7 @@ export async function requestPasswordReset(e164Phone: string) {
   const startedAt = Date.now();
   const user = await prisma.user.findFirst({ where: { phone: { in: storedPhoneCandidates(e164Phone) } } });
   let changed = false;
+  let newRequestId: string | null = null;
 
   if (user?.active && !user.isBlocked && user.legacyAccount && !user.emailVerifiedAt) {
     const existing = await prisma.passwordResetRequest.findFirst({
@@ -33,14 +34,25 @@ export async function requestPasswordReset(e164Phone: string) {
           data: { status: existing.status === PasswordResetStatus.AUTHORIZED ? PasswordResetStatus.EXPIRED : PasswordResetStatus.CANCELLED }
         });
       }
-      await prisma.passwordResetRequest.create({ data: { userId: user.id } });
+      const created = await prisma.passwordResetRequest.create({ data: { userId: user.id } });
+      newRequestId = created.id;
       changed = true;
     }
   }
 
   const remaining = 250 - (Date.now() - startedAt);
   if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
-  if (changed) await publishAdminChange('PASSWORD_RESET_CHANGED', 'PASSWORD_RESETS');
+  if (changed) {
+    await publishAdminChange('PASSWORD_RESET_CHANGED', 'PASSWORD_RESETS');
+    if (newRequestId && config.webPush.enabled) {
+      try {
+        const { notifyPasswordResetRequest } = await import('./push-notification.service.js');
+        await notifyPasswordResetRequest(newRequestId);
+      } catch (error) {
+        console.error('[web-push] la recuperación se guardó, pero no pudo generar el aviso', error);
+      }
+    }
+  }
   return { message: genericRequestMessage };
 }
 

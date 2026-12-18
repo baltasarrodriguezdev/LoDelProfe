@@ -91,8 +91,8 @@ r.post('/requests', rateLimit({ windowMs: 60 * 60_000, max: 6, key: req => `${re
   await publishUserChange('USER_UPDATED', user.id);
   if (config.webPush.enabled) {
     try {
-      const { notifyPendingUser } = await import('../services/push-notification.service.js');
-      await notifyPendingUser(user.id);
+      const { notifyBookingRequest } = await import('../services/push-notification.service.js');
+      await notifyBookingRequest(request.id);
     } catch (error) {
       console.error('[web-push] la solicitud se guardó, pero no se pudo avisar al panel', error);
     }

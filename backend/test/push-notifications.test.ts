@@ -9,6 +9,8 @@ import { config } from '../src/config.js';
 import { prisma } from '../src/prisma/client.js';
 import {
   buildBookingNotification,
+  buildBookingRequestNotification,
+  buildPasswordResetNotification,
   buildPendingUserNotification,
   notifyPendingUser
 } from '../src/services/push-notification.service.js';
@@ -100,22 +102,36 @@ test('un administrador registra y elimina únicamente su dispositivo', async () 
 });
 
 test('construye avisos accionables sin exponer datos sensibles', () => {
-  const booking = buildBookingNotification('BOOKING_CREATED', {
+  const bookingInput = {
     id: 44,
     clientName: 'Juan Pérez',
     startTime: new Date('2030-01-15T23:00:00.000Z'),
     endTime: new Date('2030-01-16T00:30:00.000Z'),
     status: 'CONFIRMED'
-  });
+  };
+  const booking = buildBookingNotification('BOOKING_CREATED', bookingInput);
   assert.equal(booking.title, 'Nuevo turno reservado');
   assert.match(booking.body, /Juan Pérez/);
   assert.match(booking.body, /20:00 a 21:30/);
   assert.equal(booking.url, '/admin?date=2030-01-15&booking=44');
 
+  const pendingBooking = buildBookingNotification('BOOKING_CREATED', { ...bookingInput, status: 'PENDING' });
+  assert.equal(pendingBooking.title, 'Turno pendiente de confirmación');
+
   const pendingUser = buildPendingUserNotification({ id: 8, firstName: 'Ana', lastName: 'Gómez' });
   assert.equal(pendingUser.title, 'Nuevo usuario pendiente');
   assert.equal(pendingUser.url, '/admin/seguridad');
   assert.doesNotMatch(pendingUser.body, /teléfono|contraseña|código/i);
+
+  const firstRequest = buildBookingRequestNotification({ id: 'req-8', startTime: new Date('2030-01-15T23:00:00.000Z'), user: { firstName: 'Ana', lastName: 'Gómez' } });
+  assert.equal(firstRequest.title, 'Teléfono por verificar');
+  assert.equal(firstRequest.url, '/admin/seguridad');
+  assert.match(firstRequest.body, /20:00/);
+  assert.doesNotMatch(firstRequest.body, /código|contraseña/i);
+
+  const recovery = buildPasswordResetNotification({ id: 'reset-8', user: { firstName: 'Ana', lastName: 'Gómez' } });
+  assert.equal(recovery.title, 'Recuperación de cuenta pendiente');
+  assert.equal(recovery.url, '/admin/seguridad');
 });
 
 
