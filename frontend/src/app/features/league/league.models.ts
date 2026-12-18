@@ -29,6 +29,7 @@ export type LeagueMatch = {
   status: string;
   official: boolean;
   officialAt: string | null;
+  winnerPairId: number | null;
   homePair: { id: number; displayName: string; seedNumber: number } | null;
   awayPair: { id: number; displayName: string; seedNumber: number } | null;
   homePlaceholder: string | null;

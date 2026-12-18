@@ -15,9 +15,13 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
       <div class="league-hero-grid" aria-hidden="true"></div>
       <div class="league-hero-inner">
         <div>
-          <span class="eyebrow">TEMPORADA 2026 · LO DEL PROFE</span>
+          <span class="eyebrow">TEMPORADA {{ data()?.league?.seasonYear || 2026 }} · LO DEL PROFE</span>
           <h1>{{ data()?.league?.name || 'Liga Suma 12' }}</h1>
-          <p>Fixture, resultados y posiciones de las 16 parejas, siempre al día.</p>
+          @if (data()?.league?.status === 'CLOSED') {
+            <p>Temporada finalizada · Consultá los resultados, las posiciones y el fixture.</p>
+          } @else {
+            <p>Fixture, resultados y posiciones de las 16 parejas, siempre al día.</p>
+          }
         </div>
       </div>
     </section>
@@ -40,16 +44,16 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
         @if (activeTab() === 'summary') {
           <section class="league-summary">
             <div class="league-kicker-grid">
-              <article><small>ETAPA ACTUAL</small><strong>{{ stageLabel(leagueData.league.currentStage) }}</strong><span>16 parejas · 2 zonas</span></article>
-              <article><small>PRÓXIMA FECHA</small><strong>{{ leagueData.summary.nextMatchday ? 'Fecha ' + leagueData.summary.nextMatchday.number : 'A confirmar' }}</strong><span>{{ leagueData.summary.nextMatchday ? leagueData.summary.nextMatchday.zone.name + ' · ' + formatDate(leagueData.summary.nextMatchday.date) : 'Sin fecha de zona pendiente' }}</span></article>
+              <article><small>{{ leagueData.league.status === 'CLOSED' ? 'ESTADO' : 'ETAPA ACTUAL' }}</small><strong>{{ leagueData.league.status === 'CLOSED' ? 'Finalizada' : stageLabel(leagueData.league.currentStage) }}</strong><span>16 parejas · 2 zonas</span></article>
+              <article><small>{{ leagueData.league.status === 'CLOSED' ? 'ÚLTIMA ETAPA' : 'PRÓXIMA FECHA' }}</small><strong>{{ leagueData.league.status === 'CLOSED' ? stageLabel(leagueData.league.currentStage) : (leagueData.summary.nextMatchday ? 'Fecha ' + leagueData.summary.nextMatchday.number : 'A confirmar') }}</strong><span>{{ leagueData.league.status === 'CLOSED' ? 'Temporada cerrada' : (leagueData.summary.nextMatchday ? leagueData.summary.nextMatchday.zone.name + ' · ' + formatDate(leagueData.summary.nextMatchday.date) : 'Sin fecha de zona pendiente') }}</span></article>
               <article><small>FORMATO</small><strong>Mejor de 3 sets</strong><span>Tercer set completo</span></article>
             </div>
             <div class="league-two-columns">
               <section>
-                <div class="league-section-title"><div><span class="eyebrow">AGENDA</span><h2>Próximos partidos</h2></div><button type="button" class="league-text-action" (click)="openTab('matches')">Ver fixture →</button></div>
+                <div class="league-section-title"><div><span class="eyebrow">{{ leagueData.league.status === 'CLOSED' ? 'HISTORIAL' : 'AGENDA' }}</span><h2>{{ leagueData.league.status === 'CLOSED' ? 'Fixture de la temporada' : 'Próximos partidos' }}</h2></div><button type="button" class="league-text-action" (click)="openTab('matches')">Ver fixture →</button></div>
                 <div class="league-match-list">
                   @for (match of leagueData.summary.upcomingMatches; track match.id) { <ng-container [ngTemplateOutlet]="matchCard" [ngTemplateOutletContext]="{ $implicit: match }" /> }
-                  @empty { <div class="empty">No hay próximos partidos con fecha confirmada.</div> }
+                  @empty { <div class="empty">{{ leagueData.league.status === 'CLOSED' ? 'Consultá todos los partidos en el fixture.' : 'No hay próximos partidos con fecha confirmada.' }}</div> }
                 </div>
               </section>
               <section>
@@ -154,7 +158,7 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
                 @for (round of leagueData.bracket; track round.stage) {
                   <section class="bracket-round"><header><small>{{ round.matches.length }} {{ round.matches.length === 1 ? 'PARTIDO' : 'PARTIDOS' }}</small><h3>{{ stageLabel(round.stage) }}</h3></header><div>
                     @for (match of round.matches; track match.id) {
-                      <article class="bracket-match"><span>{{ match.code }} · {{ match.scheduledDate ? formatDate(match.scheduledDate) : 'Fecha a confirmar' }} · {{ match.scheduledTime || 'Hora a confirmar' }}</span><div [class.winner]="match.result?.winnerSide === 'HOME'"><strong>{{ match.homePair?.displayName || match.homePlaceholder }}</strong><b>{{ match.result?.homeSets ?? '—' }}</b></div><div [class.winner]="match.result?.winnerSide === 'AWAY'"><strong>{{ match.awayPair?.displayName || match.awayPlaceholder }}</strong><b>{{ match.result?.awaySets ?? '—' }}</b></div></article>
+                      <article class="bracket-match"><span>{{ match.code }} · {{ match.scheduledDate ? formatDate(match.scheduledDate) : 'Fecha a confirmar' }} · {{ match.scheduledTime || 'Hora a confirmar' }}</span><div [class.winner]="match.official && (match.winnerPairId === match.homePair?.id || (!match.winnerPairId && match.result?.winnerSide === 'HOME'))"><strong>{{ match.homePair?.displayName || match.homePlaceholder }}</strong><b>{{ match.result?.homeSets ?? '—' }}</b></div><div [class.winner]="match.official && (match.winnerPairId === match.awayPair?.id || (!match.winnerPairId && match.result?.winnerSide === 'AWAY'))"><strong>{{ match.awayPair?.displayName || match.awayPlaceholder }}</strong><b>{{ match.result?.awaySets ?? '—' }}</b></div>@if (match.official && !match.sets.length) { <small>Ganador confirmado · marcador no disponible</small> }</article>
                     }
                   </div></section>
                 }
@@ -169,8 +173,9 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
     <ng-template #matchCard let-match>
       <article class="league-match-card">
         <header><div><span>{{ match.zone?.name || stageLabel(match.stage) }}{{ match.matchday ? ' · Fecha ' + match.matchday : ' · ' + match.code }}</span><time>{{ match.scheduledDate ? formatDate(match.scheduledDate) : 'Fecha a confirmar' }} · {{ match.scheduledTime || 'Hora a confirmar' }}</time></div><b [attr.data-status]="match.status">{{ statusLabel(match.status) }}</b></header>
-        <div class="league-score-row" [class.winner]="match.result?.winnerSide === 'HOME'"><strong>{{ match.homePair?.displayName || match.homePlaceholder || 'Pareja a confirmar' }}</strong><span class="set-scores">@for (set of match.sets; track set.setNumber) { <i>{{ set.homeGames }}</i> }</span><em>{{ match.result?.homeSets ?? '—' }}</em></div>
-        <div class="league-score-row" [class.winner]="match.result?.winnerSide === 'AWAY'"><strong>{{ match.awayPair?.displayName || match.awayPlaceholder || 'Pareja a confirmar' }}</strong><span class="set-scores">@for (set of match.sets; track set.setNumber) { <i>{{ set.awayGames }}</i> }</span><em>{{ match.result?.awaySets ?? '—' }}</em></div>
+        <div class="league-score-row" [class.winner]="match.official && (match.winnerPairId === match.homePair?.id || (!match.winnerPairId && match.result?.winnerSide === 'HOME'))"><strong>{{ match.homePair?.displayName || match.homePlaceholder || 'Pareja a confirmar' }}</strong><span class="set-scores">@for (set of match.sets; track set.setNumber) { <i>{{ set.homeGames }}</i> }</span><em>{{ match.result?.homeSets ?? '—' }}</em></div>
+        <div class="league-score-row" [class.winner]="match.official && (match.winnerPairId === match.awayPair?.id || (!match.winnerPairId && match.result?.winnerSide === 'AWAY'))"><strong>{{ match.awayPair?.displayName || match.awayPlaceholder || 'Pareja a confirmar' }}</strong><span class="set-scores">@for (set of match.sets; track set.setNumber) { <i>{{ set.awayGames }}</i> }</span><em>{{ match.result?.awaySets ?? '—' }}</em></div>
+        @if (match.official && !match.sets.length) { <footer>Ganador confirmado · marcador no disponible</footer> }
         @if (match.sets.length && !match.official) { <footer>Resultado cargado · pendiente de confirmación oficial</footer> }
         @if (match.scoringPending) { <footer class="pending-score">Puntaje de la derrota 0–2 pendiente de definición</footer> }
         @if (match.rescheduleNote) { <footer>{{ match.rescheduleNote }}</footer> }
