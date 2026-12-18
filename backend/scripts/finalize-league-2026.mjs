@@ -1,5 +1,6 @@
 import { prisma } from '../dist/src/prisma/client.js';
 import { confirmLeagueWinnerWithoutScore } from '../dist/src/services/league.service.js';
+import { writeAudit } from '../dist/src/services/audit.service.js';
 
 const slug = 'liga-suma-12-2026';
 const results = [
@@ -55,6 +56,27 @@ async function main() {
     const champion = final?.winnerPairId ? await prisma.leaguePair.findUnique({ where: { id: final.winnerPairId } }) : null;
     console.log(`Pendientes: ${pending}; campeón: ${champion?.displayName ?? 'sin confirmar'}`);
     if (pending !== 0) throw new Error('Quedan resultados sin confirmar; no cerrar la liga.');
+  }
+  if (process.argv.includes('--close')) {
+    if (!apply) throw new Error('Para cerrar la liga también hay que usar --apply.');
+    const unfinished = await prisma.leagueMatch.count({
+      where: { leagueId: league.id, OR: [{ official: false }, { status: { not: 'FINISHED' } }] }
+    });
+    const final = await prisma.leagueMatch.findUnique({
+      where: { leagueId_code: { leagueId: league.id, code: 'F1' } },
+      include: { homePair: true, awayPair: true }
+    });
+    if (unfinished || !final?.winnerPairId || final.winnerPairId !== final.homePairId || final.homePair?.displayName !== 'Vaca - Arrieta' || final.awayPair?.displayName !== 'Lopez - Ceirano') {
+      throw new Error('No se puede cerrar: el cuadro no está completo o el campeón no coincide.');
+    }
+    await prisma.$transaction(async tx => {
+      const current = await tx.leagueSeason.findUniqueOrThrow({ where: { id: league.id } });
+      if (current.status === 'CLOSED') return;
+      if (current.status !== 'ACTIVE') throw new Error(`Estado inesperado: ${current.status}`);
+      await tx.leagueSeason.update({ where: { id: league.id }, data: { status: 'CLOSED' } });
+      await writeAudit({ actorId: actor.id, action: 'LEAGUE_UPDATED', entityType: 'LEAGUE', entityId: league.id, details: { status: 'CLOSED' } }, tx);
+    });
+    console.log('Temporada finalizada y conservada para consulta.');
   }
 }
 
