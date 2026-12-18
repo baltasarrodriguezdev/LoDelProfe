@@ -36,12 +36,14 @@ export async function register(data: { firstName: string; lastName: string; emai
       active: true
     }
   });
+  let emailDeliveryFailed = false;
   try {
     await issueEmailCode(user.id, email, EmailTokenPurpose.VERIFY);
   } catch (error) {
+    emailDeliveryFailed = true;
     console.error('[auth] cuenta creada; el email inicial no pudo enviarse', { userId: user.id, error: error instanceof Error ? error.message : String(error) });
   }
-  return session(user);
+  return { ...session(user), emailDeliveryFailed };
 }
 
 export async function login(input: string, password: string) {

@@ -49,7 +49,9 @@ export class EmailOnboardingPage implements OnInit {
   code = '';
   password = '';
   success = '';
-  error = '';
+  error = this.route.snapshot.queryParamMap.get('emailDeliveryFailed') === '1'
+    ? 'No pudimos enviar el código inicial. Tocá "Reenviar código" para intentarlo de nuevo.'
+    : '';
   confirmed = false;
   readonly initializing = signal(true);
 

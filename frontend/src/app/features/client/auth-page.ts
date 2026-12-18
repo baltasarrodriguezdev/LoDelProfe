@@ -87,7 +87,9 @@ export class AuthPage {
         const requested = this.route.snapshot.queryParamMap.get('returnUrl');
         const requestedUrl = requested?.startsWith('/') && !requested.startsWith('//') ? requested : null;
         if (this.registerMode || !value.user.emailVerifiedAt) {
-          this.router.navigate([value.user.legacyAccount ? '/completar-email' : '/confirmar-email'], { queryParams: requestedUrl ? { returnUrl: requestedUrl } : undefined });
+          this.router.navigate([value.user.legacyAccount ? '/completar-email' : '/confirmar-email'], {
+            queryParams: { ...(requestedUrl ? { returnUrl: requestedUrl } : {}), ...(value.emailDeliveryFailed ? { emailDeliveryFailed: '1' } : {}) }
+          });
         } else {
           this.router.navigateByUrl(['ADMIN', 'SUPERADMIN'].includes(value.user.role) ? '/admin' : requestedUrl || '/reservar');
         }

@@ -68,11 +68,11 @@ const recoveryAttemptRateLimit = rateLimit({
   max: 10,
   key: req => `${req.ip ?? 'unknown'}:${String(req.body?.email ?? req.body?.token ?? '').trim().toLowerCase().slice(0, 100)}`
 });
-const establish = (res: Response, result: { token: string; user: unknown }, status = 200) =>
+const establish = (res: Response, result: { token: string; user: unknown; emailDeliveryFailed?: boolean }, status = 200) =>
   res.status(status)
     .cookie(config.authCookieName, result.token, cookieOptions)
     .cookie(config.csrfCookieName, createCsrfToken(), csrfCookieOptions)
-    .json({ user: result.user });
+    .json({ user: result.user, ...(result.emailDeliveryFailed ? { emailDeliveryFailed: true } : {}) });
 
 router.post('/register', authRateLimit, asyncHandler(async (req, res) => {
   const data = registrationSchema.parse(req.body);

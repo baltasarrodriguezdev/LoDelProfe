@@ -210,3 +210,39 @@ test('recuperar contraseña con código consume el código y cambia la clave', a
     assert.equal(replay.status, 400);
   } finally { console.info = previousInfo; }
 });
+
+test('registro avisa cuando falla el primer envío y permite pedir otro código', async () => {
+  const previousFetch = globalThis.fetch;
+  const previousError = console.error;
+  const previousKey = config.resendApiKey;
+  const previousFrom = config.emailFrom;
+  let deletedToken = false;
+  try {
+    config.resendApiKey = 'test-only-key';
+    config.emailFrom = 'Prueba <prueba@example.com>';
+    console.error = () => {};
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith('https://api.resend.com/')
+        ? Promise.resolve(new Response('{}', { status: 429 }))
+        : previousFetch(input, init)) as typeof fetch;
+    db.user.create = async ({ data }: any) => {
+      user = { id: 18, ...data, role: 'CLIENT', securityVersion: 0 };
+      return user;
+    };
+    db.emailToken.delete = async () => { deletedToken = true; return {}; };
+
+    const response = await previousFetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:4200' },
+      body: JSON.stringify({ firstName: 'Nueva', lastName: 'Cuenta', email: 'nueva@ejemplo.com', password: 'clave-segura-123' })
+    });
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).emailDeliveryFailed, true);
+    assert.equal(user.email, 'nueva@ejemplo.com');
+    assert.equal(deletedToken, true);
+  } finally {
+    globalThis.fetch = previousFetch;
+    console.error = previousError;
+    config.resendApiKey = previousKey;
+    config.emailFrom = previousFrom;
+  }
+});
