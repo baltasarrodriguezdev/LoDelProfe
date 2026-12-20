@@ -44,7 +44,7 @@ export async function claimWhatsappLink(input: {
     include: { user: true }
   });
   if (!challenge) throw new HttpError(400, 'El desafío es inválido o venció.', 'INVALID_LINK_CHALLENGE');
-  if (!storedPhoneCandidates(phoneE164).includes(challenge.user.phone)) {
+  if (!challenge.user.phone || !storedPhoneCandidates(phoneE164).includes(challenge.user.phone)) {
     throw new HttpError(409, 'El remitente no coincide con el teléfono de contacto de la cuenta.', 'WHATSAPP_PHONE_MISMATCH');
   }
   if (!challenge.user.active || challenge.user.isBlocked || !challenge.user.emailVerifiedAt) {

@@ -29,12 +29,13 @@ export type LeagueMatch = {
   status: string;
   official: boolean;
   officialAt: string | null;
+  winnerPairId: number | null;
   homePair: { id: number; displayName: string; seedNumber: number } | null;
   awayPair: { id: number; displayName: string; seedNumber: number } | null;
   homePlaceholder: string | null;
   awayPlaceholder: string | null;
   sets: LeagueSet[];
-  result: { homeSets: number; awaySets: number; homeGames: number; awayGames: number; winnerSide: 'HOME' | 'AWAY'; wentToThreeSets: boolean; homePoints: number | null; awayPoints: number | null } | null;
+  result: { homeSets: number; awaySets: number; homeGames: number; awayGames: number; winnerSide: 'HOME' | 'AWAY' | null; wentToThreeSets: boolean; homePoints: number | null; awayPoints: number | null } | null;
   scoringPending: boolean;
   rescheduleNote: string | null;
   updatedAt: string;

@@ -8,6 +8,7 @@ import { HttpError } from '../utils/http-error.js';
 import { writeAudit } from '../services/audit.service.js';
 import {
   confirmLeagueMatchResult,
+  confirmLeagueWinnerWithoutScore,
   createLeaguePair,
   generateLeagueFixture,
   getLeaguePayload,
@@ -172,6 +173,12 @@ router.patch('/:leagueId', asyncHandler(async (req, res) => {
   await assertLeague(leagueId);
   const data = updateLeagueSchema.parse(req.body);
   await ensureOnlyActive(leagueId, data.status);
+  if (data.status === 'CLOSED') {
+    const unfinished = await prisma.leagueMatch.count({ where: { leagueId, OR: [{ official: false }, { status: { not: 'FINISHED' } }] } });
+    if (unfinished) throw new HttpError(409, `No se puede cerrar La Liga: quedan ${unfinished} partidos sin resultado oficial.`);
+    const final = await prisma.leagueMatch.findFirst({ where: { leagueId, stage: 'FINAL' } });
+    if (!final?.winnerPairId) throw new HttpError(409, 'No se puede cerrar La Liga sin un campeón confirmado.');
+  }
   const updated = await prisma.leagueSeason.update({
     where: { id: leagueId },
     data: { ...data, activeFrom: dateOnly(data.activeFrom), activeUntil: dateOnly(data.activeUntil) }
@@ -227,7 +234,7 @@ router.patch('/:leagueId/matches/:matchId', asyncHandler(async (req, res) => {
     const count = await prisma.leaguePair.count({ where: { leagueId, id: { in: assignedIds } } });
     if (count !== new Set(assignedIds).size) throw new HttpError(400, 'Una pareja asignada no pertenece a esta temporada.');
   }
-  if (data.status === 'FINISHED') validateLeagueResult(match.sets);
+  if (data.status === 'FINISHED' && !match.winnerPairId) validateLeagueResult(match.sets);
   const updated = await prisma.leagueMatch.update({
     where: { id: matchId },
     data: { ...data, scheduledDate: dateOnly(data.scheduledDate), updatedById: req.auth!.userId }
@@ -265,6 +272,17 @@ router.post('/:leagueId/matches/:matchId/confirm', asyncHandler(async (req, res)
   const match = await prisma.leagueMatch.findFirst({ where: { id: matchId, leagueId } });
   if (!match) throw new HttpError(404, 'Partido no encontrado.');
   const payload = await confirmLeagueMatchResult(matchId, req.auth!.userId);
+  await publishLeagueChange(leagueId, matchId);
+  res.json(payload);
+}));
+
+router.post('/:leagueId/matches/:matchId/winner', asyncHandler(async (req, res) => {
+  const leagueId = id(req.params.leagueId);
+  const matchId = id(req.params.matchId);
+  const data = z.object({ winnerPairId: z.number().int().positive() }).strict().parse(req.body);
+  const match = await prisma.leagueMatch.findFirst({ where: { id: matchId, leagueId } });
+  if (!match) throw new HttpError(404, 'Partido no encontrado.');
+  const payload = await confirmLeagueWinnerWithoutScore(matchId, data.winnerPairId, req.auth!.userId);
   await publishLeagueChange(leagueId, matchId);
   res.json(payload);
 }));

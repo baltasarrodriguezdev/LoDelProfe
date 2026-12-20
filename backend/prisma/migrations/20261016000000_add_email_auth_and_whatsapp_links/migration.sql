@@ -1,8 +1,6 @@
-ALTER TABLE `users`
-  ADD COLUMN `email` VARCHAR(254) NULL,
-  ADD COLUMN `emailVerifiedAt` DATETIME(3) NULL,
-  ADD COLUMN `accessMigratedAt` DATETIME(3) NULL,
-  ADD UNIQUE INDEX `users_email_key` (`email`);
+-- The production email flow adds the user columns in
+-- 20261025000000_email_accounts_and_booking_requests. Keep this migration
+-- limited to the WhatsApp linking tables so both migration histories can run.
 
 CREATE TABLE `account_tokens` (
   `id` VARCHAR(30) NOT NULL,

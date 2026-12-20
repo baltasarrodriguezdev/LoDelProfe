@@ -72,6 +72,7 @@ function serializedMatch(match: any, scoring: LeagueScoringRules) {
     status: match.status,
     official: match.official,
     officialAt: match.officialAt,
+    winnerPairId: match.winnerPairId,
     homePair: match.homePair,
     awayPair: match.awayPair,
     homePlaceholder: match.homePlaceholder,
@@ -122,15 +123,15 @@ export async function getLeaguePayload(leagueId?: number) {
   const league = leagueId
     ? await prisma.leagueSeason.findUnique({ where: { id: leagueId }, include: leagueInclude })
     : await prisma.leagueSeason.findFirst({
-        where: { status: 'ACTIVE' },
-        orderBy: [{ seasonYear: 'desc' }, { id: 'desc' }],
+        where: { status: { in: ['ACTIVE', 'CLOSED'] } },
+        orderBy: [{ status: 'asc' }, { seasonYear: 'desc' }, { id: 'desc' }],
         include: leagueInclude
       });
-  if (!league) throw new HttpError(404, 'No hay una liga activa publicada.');
+  if (!league) throw new HttpError(404, 'No hay una liga publicada.');
   const scoring = rulesFrom(league);
   const matches = league.matches.map(match => serializedMatch(match, scoring));
   const standings = standingsForLeague(league);
-  const datedUpcoming = matches
+  const datedUpcoming = (league.status === 'CLOSED' ? [] : matches)
     .filter(match => !match.official && ['SCHEDULED', 'LIVE', 'RESCHEDULED', 'PENDING'].includes(match.status))
     .filter(match => match.scheduledDate)
     .sort((a, b) => `${a.scheduledDate}T${a.scheduledTime ?? '99:99'}`.localeCompare(`${b.scheduledDate}T${b.scheduledTime ?? '99:99'}`));
@@ -300,7 +301,9 @@ export async function generateLeagueFixture(leagueId: number, actorId: number, d
 }
 
 function winnerPairId(match: any) {
+  if (match.winnerPairId) return match.winnerPairId;
   const summary = validateLeagueResult(match.sets);
+  if (summary.winnerSide === null) throw new HttpError(409, 'Un partido sin ganador no puede definir un cruce eliminatorio.');
   return summary.winnerSide === 'HOME' ? match.homePairId : match.awayPairId;
 }
 
@@ -398,6 +401,7 @@ export async function saveLeagueMatchResult(matchId: number, sets: LeagueSetInpu
         status: 'FINISHED',
         official: false,
         officialAt: null,
+        winnerPairId: null,
         updatedById: actorId,
         sets: { create: sets.map((set, index) => ({ setNumber: index + 1, homeGames: set.homeGames, awayGames: set.awayGames })) }
       }
@@ -420,7 +424,7 @@ export async function resetLeagueMatchResult(matchId: number, actorId: number, c
     include: { sets: true, nextMatch: { include: { sets: true } } }
   });
   if (!existing) throw new HttpError(404, 'Partido no encontrado.');
-  if (!existing.sets.length && !existing.official) return getLeaguePayload(existing.leagueId);
+  if (!existing.sets.length && !existing.official && !existing.winnerPairId) return getLeaguePayload(existing.leagueId);
   if (existing.official && !correctionConfirmed) {
     throw new HttpError(409, 'Este resultado ya es oficial. Confirmá expresamente que querés quitarlo.', 'RESULT_CORRECTION_CONFIRMATION_REQUIRED');
   }
@@ -441,6 +445,7 @@ export async function resetLeagueMatchResult(matchId: number, actorId: number, c
         status: existing.scheduledDate && existing.scheduledTime ? 'SCHEDULED' : 'PENDING',
         official: false,
         officialAt: null,
+        winnerPairId: null,
         updatedById: actorId
       }
     });
@@ -466,10 +471,29 @@ export async function confirmLeagueMatchResult(matchId: number, actorId: number)
   const match = await prisma.leagueMatch.findUnique({ where: { id: matchId }, include: { sets: { orderBy: { setNumber: 'asc' } } } });
   if (!match) throw new HttpError(404, 'Partido no encontrado.');
   if (!match.homePairId || !match.awayPairId || match.homePairId === match.awayPairId) throw new HttpError(409, 'El partido no tiene dos parejas válidas.');
-  validateLeagueResult(match.sets);
+  const summary = validateLeagueResult(match.sets);
   await prisma.$transaction(async tx => {
-    await tx.leagueMatch.update({ where: { id: matchId }, data: { status: 'FINISHED', official: true, officialAt: new Date(), updatedById: actorId } });
+    await tx.leagueMatch.update({ where: { id: matchId }, data: { status: 'FINISHED', official: true, officialAt: new Date(), winnerPairId: summary.winnerSide === 'HOME' ? match.homePairId : summary.winnerSide === 'AWAY' ? match.awayPairId : null, updatedById: actorId } });
     await writeAudit({ actorId, action: 'LEAGUE_RESULT_CONFIRMED', entityType: 'LEAGUE_MATCH', entityId: matchId }, tx);
+  });
+  await reconcileLeagueBracket(match.leagueId);
+  return getLeaguePayload(match.leagueId);
+}
+
+export async function confirmLeagueWinnerWithoutScore(matchId: number, selectedWinnerPairId: number, actorId: number) {
+  const match = await prisma.leagueMatch.findUnique({ where: { id: matchId }, include: { sets: true } });
+  if (!match) throw new HttpError(404, 'Partido no encontrado.');
+  if (match.stage === 'GROUP_STAGE') throw new HttpError(400, 'Esta opción es solo para eliminatorias.');
+  if (!match.homePairId || !match.awayPairId || ![match.homePairId, match.awayPairId].includes(selectedWinnerPairId)) {
+    throw new HttpError(400, 'El ganador debe ser una de las dos parejas del partido.');
+  }
+  if (match.sets.length) throw new HttpError(409, 'El partido ya tiene sets cargados; revisá ese marcador antes de confirmar.');
+  if (match.official && match.winnerPairId !== selectedWinnerPairId) {
+    throw new HttpError(409, 'El ganador oficial ya está confirmado; no se puede cambiar sin revisar el cuadro posterior.');
+  }
+  await prisma.$transaction(async tx => {
+    await tx.leagueMatch.update({ where: { id: matchId }, data: { winnerPairId: selectedWinnerPairId, status: 'FINISHED', official: true, officialAt: new Date(), updatedById: actorId } });
+    await writeAudit({ actorId, action: 'LEAGUE_WINNER_CONFIRMED_WITHOUT_SCORE', entityType: 'LEAGUE_MATCH', entityId: matchId, details: { winnerPairId: selectedWinnerPairId } }, tx);
   });
   await reconcileLeagueBracket(match.leagueId);
   return getLeaguePayload(match.leagueId);

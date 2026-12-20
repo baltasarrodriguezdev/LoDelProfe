@@ -6,6 +6,10 @@ dist/
 backend/prisma/dev.db
 .env.local
 .env.production
+.env.aws
+deploy/aws/aws.env
+deploy/aws/backups/
+*-recovery.env*
 .DS_Store
 target/
 build/
@@ -13,3 +17,9 @@ logs/
 CREDENCIALES_ADMIN.md
 
 .vercel/
+
+# Datos personales exportados de Instagram y archivos de trabajo locales
+instagram_*_parcial.csv
+*_seguidos_parcial.csv
+*_seguidos_extra_raw.json
+.claude/

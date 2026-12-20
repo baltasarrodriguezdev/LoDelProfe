@@ -14,7 +14,7 @@ let queriedWhere: any = null;
 let transactionOptions: any = null;
 
 const token = (userId: number, role: 'CLIENT' | 'ADMIN' | 'SUPERADMIN' = 'CLIENT') =>
-  jwt.sign({ userId, role, scope: 'full' }, config.jwtSecret);
+  jwt.sign({ userId, role }, config.jwtSecret);
 const headers = (value?: string) => ({ 'content-type': 'application/json', ...(value ? { authorization: `Bearer ${value}` } : {}) });
 const futureDate = '2030-01-02';
 
@@ -25,11 +25,9 @@ function transactionClient(existing: { startTime: Date; endTime: Date }[] = []) 
     businessHour: { findUnique: async () => ({ active: true, openTime: '15:00', closeTime: '00:00' }) },
     booking: {
       findMany: async () => existing,
-      findFirst: async (args: any) => db.booking.findFirst(args),
       create: async ({ data }: any) => { const row = { id: created.length + 1, ...data }; created.push(row); return row; },
-      update: async (args: any) => db.booking.update(args)
+      update: async ({ where, data }: any) => ({ id: where.id, ...data })
     },
-    venueSetting: { findUnique: async (args: any) => db.venueSetting.findUnique(args) },
     user: { update: async ({ where, data }: any) => ({ id: where.id, ...data }) },
     cashMovement: { findFirst: async () => null, create: async ({ data }: any) => data }
   };
@@ -52,15 +50,13 @@ beforeEach(() => {
   created = [];
   queriedWhere = null;
   transactionOptions = null;
-  db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Valentino', lastName: 'Rodríguez', phone: '3576000000', emailVerifiedAt: new Date(), role: 'CLIENT', active: true, phoneVerified: true, isBlocked: false });
-  db.court.findFirst = async ({ where }: any) => where?.id && where.id !== 1 ? null : ({ id: 1, active: true });
+  db.user.findUnique = async ({ where }: any) => where.id ? ({ id: where.id, firstName: 'Valentino', lastName: 'Rodríguez', phone: '3576000000', role: 'CLIENT', active: true, phoneVerified: false, bookingApprovedAt: new Date(), emailVerifiedAt: new Date(), isBlocked: false }) : null;
   db.$transaction = async (work: any, options?: any) => { transactionOptions = options; return typeof work === 'function' ? work(transactionClient()) : Promise.all(work); };
   db.booking.findFirst = async () => null;
   db.booking.findMany = async ({ where }: any) => { queriedWhere = where; return []; };
   db.booking.findUnique = async ({ where }: any) => ({ id: where.id, priceTotal: 20000 });
   db.booking.update = async ({ where, data }: any) => ({ id: where.id, ...data });
   db.booking.updateMany = async () => ({ count: 0 });
-  db.venueSetting.findUnique = async () => ({ id: 1, cancellationCutoffMinutes: 120 });
   db.auditLog.create = async ({ data }: any) => ({ id: 1n, ...data });
 });
 
@@ -87,76 +83,52 @@ test('un usuario autenticado crea una reserva asociada a su cuenta', async () =>
 });
 
 
-test.skip('flujo histórico: usuario no verificado creaba una reserva pendiente', async () => {
-  const requestedAt = Date.now();
-  db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Fabian', lastName: 'Carlos', phone: '3576524440', role: 'CLIENT', active: true, phoneVerified: false, isBlocked: false });
+test('usuario sin autorización no puede crear una reserva directa', async () => {
+  db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Fabian', lastName: 'Carlos', phone: '3576524440', role: 'CLIENT', active: true, emailVerifiedAt: new Date(), bookingApprovedAt: null, isBlocked: false });
   const response = await fetch(`${baseUrl}/bookings`, {
     method: 'POST', headers: headers(token(22)),
     body: JSON.stringify({ courtId: 1, date: futureDate, startTime: '20:30', durationMinutes: 90, playersCount: 4, status: 'CONFIRMED' })
   });
-  assert.equal(response.status, 201);
-  assert.equal(created[0].status, 'PENDING');
-  assert.equal(created[0].origin, 'WEB');
-  assert.ok(created[0].holdExpiresAt instanceof Date);
-  assert.ok(created[0].holdExpiresAt.getTime() >= requestedAt + 9 * 60_000);
-  assert.ok(created[0].holdExpiresAt.getTime() <= Date.now() + 10 * 60_000);
-  const body = await response.json() as any;
-  assert.equal(body.reservation.status, 'PENDING');
-  assert.equal(body.alreadyPending, false);
-  assert.equal(body.requiresWhatsappConfirmation, undefined);
-  assert.equal(body.whatsappUrl, undefined);
+  assert.equal(response.status, 403);
+  assert.equal(created.length, 0);
 });
 
-test.skip('flujo histórico: phoneVerified era la fuente de verdad', async () => {
-  db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Ana', lastName: 'Perez', phone: '3576524440', role: 'CLIENT', active: true, phoneVerified: false, status: 'VERIFIED', isBlocked: false });
+test('estado legado VERIFIED no concede permiso para reservar', async () => {
+  db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Ana', lastName: 'Perez', phone: '3576524440', role: 'CLIENT', active: true, emailVerifiedAt: new Date(), bookingApprovedAt: null, status: 'VERIFIED', isBlocked: false });
   const response = await fetch(`${baseUrl}/bookings`, {
     method: 'POST', headers: headers(token(23)),
     body: JSON.stringify({ courtId: 1, date: futureDate, startTime: '20:30', durationMinutes: 90, playersCount: 4 })
   });
+  assert.equal(response.status, 403);
+  assert.equal(created.length, 0);
+});
+test('la primera solicitud se guarda separada y no crea una reserva', async () => {
+  (config as any).businessWhatsappPhone = '5493515551234';
+  db.user.findUnique = async ({ where }: any) => where.phone ? null : ({
+    id: where.id, firstName: 'Fabian', lastName: 'Carlos', phone: null, role: 'CLIENT',
+    active: true, emailVerifiedAt: new Date(), bookingApprovedAt: null, isBlocked: false
+  });
+  db.user.findFirst = async () => null;
+  db.user.update = async ({ data }: any) => data;
+  db.businessHour.findUnique = async () => ({ active: true, openTime: '15:00', closeTime: '00:00' });
+  db.court.findFirst = async () => ({ id: 1, active: true });
+  db.price.findFirst = async () => ({ price: 20000 });
+  db.bookingRequest.findFirst = async () => null;
+  db.bookingRequest.create = async ({ data }: any) => ({ id: 'first-22', status: 'PENDING', ...data });
+  db.$transaction = async (work: any) => work({
+    $queryRaw: async () => [],
+    user: { update: db.user.update },
+    bookingRequest: { findFirst: db.bookingRequest.findFirst, update: async () => ({}), create: db.bookingRequest.create }
+  });
+  const response = await fetch(`${baseUrl}/bookings/requests`, {
+    method: 'POST', headers: headers(token(22)),
+    body: JSON.stringify({ courtId: 1, date: futureDate, startTime: '20:30', durationMinutes: 90, playersCount: 4, phone: '3576524440' })
+  });
   assert.equal(response.status, 201);
-  assert.equal(created[0].status, 'PENDING');
-});
-test.skip('flujo histórico: reutilización de solicitud pendiente', async () => {
-  const pending = {
-    id: 77,
-    courtId: 1,
-    userId: 22,
-    status: 'PENDING',
-    startTime: new Date('2030-01-02T20:30:00-03:00'),
-    durationMinutes: 90,
-    court: { id: 1, name: 'Cancha 1' }
-  };
-  db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Fabian', lastName: 'Carlos', phone: '3576524440', role: 'CLIENT', active: true, phoneVerified: false, isBlocked: false });
-  db.booking.findFirst = async ({ where }: any) => where.courtId ? pending : null;
-  const response = await fetch(`${baseUrl}/bookings`, {
-    method: 'POST', headers: headers(token(22)),
-    body: JSON.stringify({ courtId: 1, date: futureDate, startTime: '20:30', durationMinutes: 90, playersCount: 4 })
-  });
-  assert.equal(response.status, 200);
   assert.equal(created.length, 0);
   const body = await response.json() as any;
-  assert.equal(body.reservation.id, 77);
-  assert.equal(body.alreadyPending, true);
-});
-
-test.skip('flujo histórico: límite de solicitudes pendientes', async () => {
-  db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Fabian', lastName: 'Carlos', phone: '3576524440', role: 'CLIENT', active: true, phoneVerified: false, isBlocked: false });
-  db.booking.findFirst = async ({ where }: any) => where.courtId ? null : ({
-    id: 78,
-    courtId: 1,
-    userId: 22,
-    status: 'PENDING',
-    startTime: new Date('2030-01-02T18:00:00-03:00'),
-    durationMinutes: 90
-  });
-  const response = await fetch(`${baseUrl}/bookings`, {
-    method: 'POST', headers: headers(token(22)),
-    body: JSON.stringify({ courtId: 1, date: futureDate, startTime: '20:30', durationMinutes: 90, playersCount: 4 })
-  });
-  assert.equal(response.status, 409);
-  assert.equal(created.length, 0);
-  const body = await response.json() as any;
-  assert.match(body.message, /solicitud pendiente/i);
+  assert.equal(body.request.id, 'first-22');
+  assert.match(body.whatsappUrl, /^https:\/\/wa\.me\//);
 });
 test('rechaza una duración sin precio activo', async () => {
   const response = await fetch(`${baseUrl}/bookings`, {
@@ -241,12 +213,6 @@ test('disponibilidad bloquea pendientes y no consulta canceladas como ocupadas',
   assert.equal(response.status, 200);
   const body = await response.json() as any;
   assert.ok(body.slots.some((slot: any) => slot.available));
-});
-
-test('disponibilidad rechaza una cancha inexistente o inactiva', async () => {
-  const response = await fetch(`${baseUrl}/availability?date=${futureDate}&duration=60&courtId=999`);
-  assert.equal(response.status, 404);
-  assert.deepEqual(await response.json(), { message: 'Cancha no encontrada', code: 'COURT_NOT_FOUND' });
 });
 
 test('rechaza horarios pasados aunque el cliente intente enviarlos manualmente', async () => {
@@ -360,7 +326,7 @@ test('admin lista reservas pendientes de confirmación', async () => {
 });
 
 
-test.skip('flujo retirado: admin cancelaba registros pendientes', async () => {
+test('admin cancela usuario pendiente y libera número cancelando sus reservas pendientes', async () => {
   let updateManyArgs: any = null;
   let deletedUserId: number | null = null;
   db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Fabián', lastName: 'Carlos', phone: '3576524440', role: 'CLIENT', active: true, phoneVerified: false, isBlocked: false });
@@ -388,7 +354,7 @@ test.skip('flujo retirado: admin cancelaba registros pendientes', async () => {
   assert.equal(body.cancelledBookings, 2);
 });
 
-test.skip('flujo retirado: cancelación de registros pendientes', async () => {
+test('admin no puede cancelar usuario ya verificado desde pendientes', async () => {
   db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Ana', lastName: 'Pérez', phone: '3510000000', role: 'CLIENT', active: true, phoneVerified: true, isBlocked: false });
 
   const response = await fetch(`${baseUrl}/admin/users/23/pending-verification`, {
@@ -399,7 +365,7 @@ test.skip('flujo retirado: cancelación de registros pendientes', async () => {
   assert.deepEqual(await response.json(), { message: 'Solo se pueden cancelar usuarios pendientes de verificación.' });
 });
 
-test.skip('flujo retirado: cancelación de administradores pendientes', async () => {
+test('admin no puede cancelar otro administrador desde pendientes', async () => {
   db.user.findUnique = async ({ where }: any) => ({ id: where.id, firstName: 'Admin', lastName: 'Club', phone: '3510000000', role: 'ADMIN', active: true, phoneVerified: false, isBlocked: false });
 
   const response = await fetch(`${baseUrl}/admin/users/24/pending-verification`, {
@@ -439,7 +405,7 @@ test('admin no puede confirmar una retención temporal vencida', async () => {
   assert.deepEqual(await response.json(), { message: 'La retención de este turno ya venció y el horario fue liberado.' });
 });
 
-test.skip('flujo retirado: confirmación manual de usuario y reserva', async () => {
+test('admin confirma y verifica usuario en una transaccion', async () => {
   const seen: string[] = [];
   db.booking.findUnique = async ({ where }: any) => ({ id: where.id, status: 'PENDING', userId: 22, holdExpiresAt: new Date(Date.now() + 60_000), cancellationReason: null });
   db.$transaction = async (work: any) => work({

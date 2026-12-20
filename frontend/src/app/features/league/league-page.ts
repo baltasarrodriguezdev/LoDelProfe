@@ -15,9 +15,13 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
       <div class="league-hero-grid" aria-hidden="true"></div>
       <div class="league-hero-inner">
         <div>
-          <span class="eyebrow">TEMPORADA 2026 · LO DEL PROFE</span>
+          <span class="eyebrow">TEMPORADA {{ data()?.league?.seasonYear || 2026 }} · LO DEL PROFE</span>
           <h1>{{ data()?.league?.name || 'Liga Suma 12' }}</h1>
-          <p>Fixture, resultados y posiciones de las 16 parejas, siempre al día.</p>
+          @if (data()?.league?.status === 'CLOSED') {
+            <p>Temporada finalizada · Consultá los resultados, las posiciones y el fixture.</p>
+          } @else {
+            <p>Fixture, resultados y posiciones de las 16 parejas, siempre al día.</p>
+          }
         </div>
       </div>
     </section>
@@ -40,16 +44,16 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
         @if (activeTab() === 'summary') {
           <section class="league-summary">
             <div class="league-kicker-grid">
-              <article><small>ETAPA ACTUAL</small><strong>{{ stageLabel(leagueData.league.currentStage) }}</strong><span>16 parejas · 2 zonas</span></article>
-              <article><small>PRÓXIMA FECHA</small><strong>{{ leagueData.summary.nextMatchday ? 'Fecha ' + leagueData.summary.nextMatchday.number : 'A confirmar' }}</strong><span>{{ leagueData.summary.nextMatchday ? leagueData.summary.nextMatchday.zone.name + ' · ' + formatDate(leagueData.summary.nextMatchday.date) : 'Sin fecha de zona pendiente' }}</span></article>
+              <article><small>{{ leagueData.league.status === 'CLOSED' ? 'ESTADO' : 'ETAPA ACTUAL' }}</small><strong>{{ leagueData.league.status === 'CLOSED' ? 'Finalizada' : stageLabel(leagueData.league.currentStage) }}</strong><span>16 parejas · 2 zonas</span></article>
+              <article><small>{{ leagueData.league.status === 'CLOSED' ? 'ÚLTIMA ETAPA' : 'PRÓXIMA FECHA' }}</small><strong>{{ leagueData.league.status === 'CLOSED' ? stageLabel(leagueData.league.currentStage) : (leagueData.summary.nextMatchday ? 'Fecha ' + leagueData.summary.nextMatchday.number : 'A confirmar') }}</strong><span>{{ leagueData.league.status === 'CLOSED' ? 'Temporada cerrada' : (leagueData.summary.nextMatchday ? leagueData.summary.nextMatchday.zone.name + ' · ' + formatDate(leagueData.summary.nextMatchday.date) : 'Sin fecha de zona pendiente') }}</span></article>
               <article><small>FORMATO</small><strong>Mejor de 3 sets</strong><span>Tercer set completo</span></article>
             </div>
             <div class="league-two-columns">
               <section>
-                <div class="league-section-title"><div><span class="eyebrow">AGENDA</span><h2>Próximos partidos</h2></div><button type="button" class="league-text-action" (click)="openTab('matches')">Ver fixture →</button></div>
+                <div class="league-section-title"><div><span class="eyebrow">{{ leagueData.league.status === 'CLOSED' ? 'HISTORIAL' : 'AGENDA' }}</span><h2>{{ leagueData.league.status === 'CLOSED' ? 'Fixture de la temporada' : 'Próximos partidos' }}</h2></div><button type="button" class="league-text-action" (click)="openTab('matches')">Ver fixture →</button></div>
                 <div class="league-match-list">
                   @for (match of leagueData.summary.upcomingMatches; track match.id) { <ng-container [ngTemplateOutlet]="matchCard" [ngTemplateOutletContext]="{ $implicit: match }" /> }
-                  @empty { <div class="empty">No hay próximos partidos con fecha confirmada.</div> }
+                  @empty { <div class="empty">{{ leagueData.league.status === 'CLOSED' ? 'Consultá todos los partidos en el fixture.' : 'No hay próximos partidos con fecha confirmada.' }}</div> }
                 </div>
               </section>
               <section>
@@ -63,7 +67,7 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
             <div class="league-quick-links">
               <button type="button" (click)="openTab('standings')"><span>01</span><strong>Posiciones</strong><small>Zona A y Zona B</small></button>
               <button type="button" (click)="openTab('matches')"><span>02</span><strong>Fixture completo</strong><small>Siete fechas</small></button>
-              <button type="button" (click)="openTab('bracket')"><span>03</span><strong>Cruces</strong><small>Camino a la final</small></button>
+              <button type="button" (click)="openTab('bracket')"><span>03</span><strong>Eliminatorias</strong><small>Camino a la final</small></button>
             </div>
           </section>
         }
@@ -148,13 +152,13 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
 
         @if (activeTab() === 'bracket') {
           <section>
-            <header class="league-page-title"><span class="eyebrow">FASE FINAL</span><h2>Cruces eliminatorios</h2><p>Los nombres reemplazarán automáticamente las posiciones de zona cuando queden definidos oficialmente.</p></header>
+            <header class="league-page-title"><span class="eyebrow">FASE FINAL</span><h2>El camino al título</h2><p>Resultados definitivos del cuadro eliminatorio.</p></header>
             <div class="league-bracket-scroll" tabindex="0" aria-label="Cuadro eliminatorio">
               <div class="league-bracket">
                 @for (round of leagueData.bracket; track round.stage) {
                   <section class="bracket-round"><header><small>{{ round.matches.length }} {{ round.matches.length === 1 ? 'PARTIDO' : 'PARTIDOS' }}</small><h3>{{ stageLabel(round.stage) }}</h3></header><div>
                     @for (match of round.matches; track match.id) {
-                      <article class="bracket-match"><span>{{ match.code }} · {{ matchScheduleLabel(match) }}</span><div [class.winner]="match.result?.winnerSide === 'HOME'" [class.withdrawn]="isWithdrawnPair(match.homePair?.displayName)"><strong>{{ bracketPairLabel(match, 'HOME') }}</strong><b>{{ match.result?.homeSets ?? '—' }}</b></div><div [class.winner]="match.result?.winnerSide === 'AWAY'" [class.withdrawn]="isWithdrawnPair(match.awayPair?.displayName)"><strong>{{ bracketPairLabel(match, 'AWAY') }}</strong><b>{{ match.result?.awaySets ?? '—' }}</b></div></article>
+                      <article class="bracket-match" [class.bracket-final]="round.stage === 'FINAL'"><span class="bracket-match-meta">{{ match.code }} @if (match.scheduledDate) { · {{ formatDate(match.scheduledDate) }} } @if (match.scheduledTime) { · {{ match.scheduledTime }} }</span><div [class.winner]="match.official && (match.winnerPairId === match.homePair?.id || (!match.winnerPairId && match.result?.winnerSide === 'HOME'))"><strong>{{ match.homePair?.displayName || match.homePlaceholder }}</strong>@if (match.official && match.winnerPairId === match.homePair?.id && !match.sets.length) { <b class="bracket-winner-tag">Ganó</b> } @else { <b>{{ match.result?.homeSets ?? '—' }}</b> }</div><div [class.winner]="match.official && (match.winnerPairId === match.awayPair?.id || (!match.winnerPairId && match.result?.winnerSide === 'AWAY'))"><strong>{{ match.awayPair?.displayName || match.awayPlaceholder }}</strong>@if (match.official && match.winnerPairId === match.awayPair?.id && !match.sets.length) { <b class="bracket-winner-tag">Ganó</b> } @else { <b>{{ match.result?.awaySets ?? '—' }}</b> }</div></article>
                     }
                   </div></section>
                 }
@@ -168,9 +172,10 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
 
     <ng-template #matchCard let-match>
       <article class="league-match-card">
-        <header><div><span>{{ match.zone?.name || stageLabel(match.stage) }}{{ match.matchday ? ' · Fecha ' + match.matchday : ' · ' + match.code }}</span><time>{{ matchScheduleLabel(match) }}</time></div><b [attr.data-status]="match.status">{{ statusLabel(match.status) }}</b></header>
-        <div class="league-score-row" [class.winner]="match.result?.winnerSide === 'HOME'" [class.withdrawn]="isWithdrawnPair(match.homePair?.displayName)"><strong>{{ bracketPairLabel(match, 'HOME') }}</strong><span class="set-scores">@for (set of match.sets; track set.setNumber) { <i>{{ set.homeGames }}</i> }</span><em>{{ match.result?.homeSets ?? '—' }}</em></div>
-        <div class="league-score-row" [class.winner]="match.result?.winnerSide === 'AWAY'" [class.withdrawn]="isWithdrawnPair(match.awayPair?.displayName)"><strong>{{ bracketPairLabel(match, 'AWAY') }}</strong><span class="set-scores">@for (set of match.sets; track set.setNumber) { <i>{{ set.awayGames }}</i> }</span><em>{{ match.result?.awaySets ?? '—' }}</em></div>
+        <header><div><span>{{ match.zone?.name || stageLabel(match.stage) }}{{ match.matchday ? ' · Fecha ' + match.matchday : ' · ' + match.code }}</span><time>{{ match.scheduledDate ? formatDate(match.scheduledDate) : 'Fecha a confirmar' }} · {{ match.scheduledTime || 'Hora a confirmar' }}</time></div><b [attr.data-status]="match.status">{{ statusLabel(match.status) }}</b></header>
+        <div class="league-score-row" [class.winner]="match.official && (match.winnerPairId === match.homePair?.id || (!match.winnerPairId && match.result?.winnerSide === 'HOME'))"><strong>{{ match.homePair?.displayName || match.homePlaceholder || 'Pareja a confirmar' }}</strong><span class="set-scores">@for (set of match.sets; track set.setNumber) { <i>{{ set.homeGames }}</i> }</span><em>{{ match.result?.homeSets ?? '—' }}</em></div>
+        <div class="league-score-row" [class.winner]="match.official && (match.winnerPairId === match.awayPair?.id || (!match.winnerPairId && match.result?.winnerSide === 'AWAY'))"><strong>{{ match.awayPair?.displayName || match.awayPlaceholder || 'Pareja a confirmar' }}</strong><span class="set-scores">@for (set of match.sets; track set.setNumber) { <i>{{ set.awayGames }}</i> }</span><em>{{ match.result?.awaySets ?? '—' }}</em></div>
+        @if (match.official && !match.sets.length) { <footer>Ganador confirmado · marcador no disponible</footer> }
         @if (match.sets.length && !match.official) { <footer>Resultado cargado · pendiente de confirmación oficial</footer> }
         @if (match.scoringPending) { <footer class="pending-score">Puntaje de la derrota 0–2 pendiente de definición</footer> }
         @if (match.rescheduleNote) { <footer>{{ match.rescheduleNote }}</footer> }
@@ -181,6 +186,33 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
     :host{display:block;background:var(--color-brand-cream);min-height:70vh}.league-hero{position:relative;overflow:hidden;background:var(--color-brand-dark);color:var(--color-brand-paper);border-bottom:4px solid var(--color-brand-gold)}.league-hero-grid{position:absolute;inset:0;opacity:.12;background-image:linear-gradient(rgba(255,255,255,.4) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.4) 1px,transparent 1px);background-size:64px 64px;transform:perspective(500px) rotateX(58deg) scale(1.4);transform-origin:bottom}.league-hero-inner{position:relative;display:flex;align-items:end;justify-content:space-between;gap:30px;width:min(calc(100% - 48px),1200px);margin:auto;padding:64px 0 52px}.league-hero h1{margin:8px 0 12px;font-size:clamp(4rem,9vw,7rem);color:var(--color-brand-paper)}.league-hero p{margin:0;color:#dce3d8;font-size:1.05rem}.league-live{display:flex;align-items:center;gap:12px;min-width:210px;border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:13px 16px;background:rgba(0,0,0,.15)}.league-live>span{width:10px;height:10px;border-radius:50%;background:#d8a749}.league-live.online>span{background:#8ecb73;box-shadow:0 0 0 5px rgba(142,203,115,.12)}.league-live div{display:grid}.league-live small{font-family:var(--font-display);font-size:.62rem;letter-spacing:.15em;color:#a8b5aa}.league-live strong{font-size:.9rem}.league-tabs{position:sticky;top:76px;z-index:20;overflow-x:auto;border-bottom:1px solid var(--color-brand-border);background:rgba(255,253,245,.96);backdrop-filter:blur(12px)}.league-tabs>div{display:flex;width:max-content;min-width:100%;max-width:1200px;margin:auto;padding:0 24px}.league-tabs button{min-height:58px;border:0;border-bottom:3px solid transparent;padding:0 17px;background:none;color:var(--color-brand-muted);font-size:.82rem}.league-tabs button.active{border-bottom-color:var(--color-brand-gold);color:var(--color-brand-dark)}.league-content{width:min(calc(100% - 48px),1200px);margin:auto;padding:48px 0 76px}.league-loading{display:grid;min-height:360px;place-content:center;justify-items:center;text-align:center}.league-loading span{width:42px;height:42px;border:3px solid #d8ddcf;border-top-color:var(--color-brand-green);border-radius:50%;animation:league-spin .8s linear infinite}.league-loading p{margin:4px 0}.league-error{min-height:280px}.league-error .btn{margin-top:15px}.league-kicker-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.league-kicker-grid article{display:grid;gap:6px;border:1px solid var(--color-brand-border);border-radius:14px;padding:22px;background:var(--color-brand-paper);box-shadow:0 10px 30px rgba(34,53,38,.05)}.league-kicker-grid small,.league-zone-card header small,.bracket-round header small{font-family:var(--font-display);font-weight:700;letter-spacing:.13em;color:var(--color-brand-gold)}.league-kicker-grid strong{font-size:1.35rem}.league-kicker-grid span{color:var(--color-brand-muted);font-size:.8rem}.league-two-columns{display:grid;grid-template-columns:1fr 1fr;gap:38px;margin-top:48px}.league-section-title{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:17px}.league-section-title h2{margin:4px 0 0;font-size:2rem}.league-text-action{border:0;background:none;color:var(--color-brand-green);font-size:.78rem;font-weight:700}.league-match-list{display:grid;gap:12px}.league-match-card{overflow:hidden;border:1px solid var(--color-brand-border);border-radius:13px;background:var(--color-brand-paper);box-shadow:0 8px 28px rgba(34,53,38,.045)}.league-match-card>header{display:flex;align-items:start;justify-content:space-between;gap:12px;border-bottom:1px solid var(--color-brand-border);padding:11px 14px;background:#f2efe4}.league-match-card>header div{display:grid;gap:2px}.league-match-card>header span{font-family:var(--font-display);font-size:.68rem;font-weight:700;letter-spacing:.1em;color:var(--color-brand-green)}.league-match-card time{font-size:.73rem;color:var(--color-brand-muted)}.league-match-card>header b{border-radius:99px;padding:5px 8px;background:#e3eadf;color:var(--color-brand-green);font-size:.59rem;letter-spacing:.07em}.league-match-card>header b[data-status=RESCHEDULED],.league-match-card>header b[data-status=SUSPENDED]{background:#f8e7c4;color:#765717}.league-match-card>header b[data-status=FINISHED]{background:var(--color-brand-dark);color:#fff}.league-score-row{display:grid;grid-template-columns:minmax(0,1fr) auto 28px;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid rgba(31,51,38,.08)}.league-score-row strong{font-family:var(--font-body);font-size:.82rem}.league-score-row.winner strong,.league-score-row.winner em{font-weight:800;color:var(--color-brand-green)}.set-scores{display:flex;gap:5px}.set-scores i{display:grid;width:23px;height:23px;place-content:center;border-radius:4px;background:#e9e7df;font-style:normal;font-size:.73rem}.league-score-row em{font-family:var(--font-display);font-size:1.15rem;font-style:normal;text-align:center}.league-match-card footer{padding:8px 14px;background:#f7f3e7;color:var(--color-brand-muted);font-size:.68rem}.league-match-card footer.pending-score{border-top:1px solid #ead4a1;color:#755815;background:#fff4d9}.league-quick-links{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:42px}.league-quick-links button{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;border:1px solid var(--color-brand-dark);border-radius:12px;padding:18px;text-align:left;background:transparent}.league-quick-links span{grid-row:1/3;font-family:var(--font-display);font-size:1.8rem;color:var(--color-brand-gold)}.league-quick-links strong{font-size:1.05rem}.league-quick-links small{color:var(--color-brand-muted)}.league-page-title{max-width:720px;margin-bottom:34px}.league-page-title h2{margin:8px 0;font-size:clamp(3rem,6vw,5rem);line-height:.95;text-transform:uppercase}.league-page-title p{margin:0;font-size:1rem}.league-zones{display:grid;grid-template-columns:1fr 1fr;gap:22px}.league-zone-card{overflow:hidden;border:1px solid var(--color-brand-border);border-radius:16px;background:var(--color-brand-paper);box-shadow:0 14px 40px rgba(34,53,38,.06)}.league-zone-card>header{display:flex;align-items:center;justify-content:space-between;padding:24px;background:var(--color-brand-dark);color:#fff}.league-zone-card h3{margin:2px 0 0;font-size:2.35rem}.league-zone-card>header>span{border:1px solid rgba(255,255,255,.3);border-radius:99px;padding:6px 10px;font-size:.7rem}.league-zone-card ol{list-style:none;margin:0;padding:7px 22px 18px}.league-zone-card li{display:grid;grid-template-columns:38px 1fr;align-items:center;border-bottom:1px solid var(--color-brand-border);padding:13px 0}.league-zone-card li:last-child{border:0}.league-zone-card li>b{font-size:1.35rem;color:var(--color-brand-gold)}.league-zone-card li div{display:flex;flex-wrap:wrap;gap:7px}.league-zone-card li div span{color:var(--color-brand-gold)}.league-filters{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:24px;border:1px solid var(--color-brand-border);border-radius:14px;padding:16px;background:var(--color-brand-paper)}.league-filters label{display:grid;gap:6px;font-size:.72rem;font-weight:700}.league-match-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.league-wide{grid-column:1/-1}.league-standings-stack{display:grid;gap:28px}.league-standings-card{overflow:hidden;border:1px solid var(--color-brand-border);border-radius:16px;background:var(--color-brand-paper)}.league-standings-card>header{display:flex;align-items:center;justify-content:space-between;padding:20px 22px;background:var(--color-brand-dark);color:#fff}.league-standings-card h3{margin:0;font-size:2rem}.league-standings-card>header span{border-radius:99px;padding:6px 10px;background:#e1ebda;color:var(--color-brand-green);font-size:.7rem;font-weight:800}.league-standings-card>header span.pending{background:#dfe8dc;color:var(--color-brand-green)}.league-warning{margin:14px 18px 0;border-left:4px solid #789071;padding:10px 12px;background:#edf2eb;color:var(--color-brand-dark);font-size:.78rem}.league-table-scroll{overflow-x:auto}.league-table-scroll table{width:100%;min-width:820px;border-collapse:collapse}.league-table-scroll th,.league-table-scroll td{border-bottom:1px solid var(--color-brand-border);padding:13px 12px;text-align:center;font-size:.76rem}.league-table-scroll thead th{background:#ece9dd;font-family:var(--font-display);letter-spacing:.06em;color:var(--color-brand-muted)}.league-table-scroll th:nth-child(1),.league-table-scroll td:nth-child(1){position:sticky;left:0;z-index:2;width:58px;background:var(--color-brand-paper)}.league-table-scroll th:nth-child(2){position:sticky;left:58px;z-index:2;min-width:210px;background:var(--color-brand-paper);text-align:left}.league-table-scroll thead th:nth-child(1),.league-table-scroll thead th:nth-child(2){z-index:3;background:#ece9dd}.league-table-scroll tr.ranking-pending td:first-child{color:var(--color-brand-muted)}.league-abbreviations{margin:0;padding:14px 18px;background:#f5f2e8;font-size:.7rem}.league-bracket-scroll{overflow-x:auto;padding-bottom:12px}.league-bracket{display:grid;grid-template-columns:repeat(4,minmax(250px,1fr));align-items:center;gap:24px;min-width:1100px}.bracket-round>header{margin-bottom:14px;border-bottom:2px solid var(--color-brand-gold);padding-bottom:9px}.bracket-round h3{margin:2px 0;font-size:1.65rem;text-transform:uppercase}.bracket-round>div{display:grid;gap:12px}.bracket-round:nth-child(2)>div{gap:50px}.bracket-round:nth-child(3)>div{gap:125px}.bracket-match{position:relative;border:1px solid var(--color-brand-border);border-radius:11px;background:var(--color-brand-paper);box-shadow:5px 5px 0 rgba(154,151,79,.16)}.bracket-match>span{display:block;border-bottom:1px solid var(--color-brand-border);padding:7px 10px;background:#f0ede3;color:var(--color-brand-muted);font-size:.61rem}.bracket-match>div{display:grid;grid-template-columns:1fr 24px;gap:8px;padding:9px 10px;border-bottom:1px solid rgba(31,51,38,.08)}.bracket-match>div:last-child{border:0}.bracket-match strong{font-family:var(--font-body);font-size:.7rem}.bracket-match div.winner{box-shadow:inset 3px 0 var(--color-brand-green);color:var(--color-brand-green)}.league-rules-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}.league-rules-grid article{position:relative;border:1px solid var(--color-brand-border);border-radius:14px;padding:25px;background:var(--color-brand-paper)}.league-rules-grid article>span{position:absolute;top:18px;right:20px;font-family:var(--font-display);font-size:2.1rem;color:rgba(154,151,79,.42)}.league-rules-grid h3{margin:0 0 14px;font-size:1.45rem}.league-rules-grid ul,.league-rules-grid ol{display:grid;gap:8px;margin:0;padding-left:20px;color:var(--color-brand-muted);font-size:.86rem}.league-rules-grid p{font-size:.78rem}.league-rules-grid .league-pending-rules{grid-column:1/-1;border-color:#d0a13d;background:#fff4d9}.league-pending-rules li{color:#6d541c}@keyframes league-spin{to{transform:rotate(360deg)}}
     @media(max-width:900px){.league-hero-inner{align-items:start;flex-direction:column}.league-tabs{top:68px}.league-two-columns,.league-zones{grid-template-columns:1fr}.league-match-grid{grid-template-columns:1fr}}
     @media(max-width:680px){.league-hero-inner,.league-content{width:calc(100% - 32px)}.league-hero-inner{padding:45px 0 38px}.league-hero h1{font-size:3.8rem}.league-live{width:100%}.league-tabs>div{padding:0 16px}.league-tabs button{padding:0 13px}.league-content{padding-top:32px}.league-kicker-grid,.league-quick-links,.league-filters{grid-template-columns:1fr}.league-two-columns{gap:32px;margin-top:36px}.league-page-title h2{font-size:3.1rem}.league-zone-card>header{padding:20px}.league-zone-card ol{padding-right:17px;padding-left:17px}.league-score-row{grid-template-columns:minmax(0,1fr) auto 24px;gap:8px}.league-section-title{align-items:start;flex-direction:column}.league-standings-card>header{align-items:start;flex-direction:column;gap:8px}}
+  `,
+  `
+    .league-bracket-scroll{max-width:100%;scrollbar-width:thin;scrollbar-color:#a7ac9b transparent}
+    .league-bracket{grid-template-columns:repeat(4,minmax(274px,1fr));gap:18px;min-width:1150px;align-items:center}
+    .bracket-round{min-width:0}
+    .bracket-round>header{margin-bottom:18px;border-bottom-color:var(--color-brand-green);padding-bottom:10px}
+    .bracket-round h3{font-size:1.35rem;line-height:1.15}
+    .bracket-round>div{gap:16px}
+    .bracket-round:nth-child(2)>div{gap:66px}
+    .bracket-round:nth-child(3)>div{gap:170px}
+    .bracket-match{overflow:hidden;border-radius:12px;box-shadow:0 5px 16px rgba(31,51,38,.08)}
+    .bracket-match>.bracket-match-meta{padding:10px 14px;background:#ece9dc;color:#596658;font-size:.7rem;font-weight:700;letter-spacing:.03em}
+    .bracket-match>div{grid-template-columns:minmax(0,1fr) auto;min-height:48px;align-items:center;gap:8px;padding:10px 14px}
+    .bracket-match strong{font-size:.88rem;line-height:1.25;overflow-wrap:anywhere}
+    .bracket-match>div b{min-width:20px;text-align:right;font-family:var(--font-body);font-size:.85rem}
+    .bracket-match>div.winner{background:#e7eee0;box-shadow:inset 4px 0 var(--color-brand-green)}
+    .bracket-match>div.winner strong{font-weight:800}
+    .bracket-match .bracket-winner-tag{border-radius:999px;padding:4px 7px;background:var(--color-brand-green);color:#fff;font-size:.65rem;line-height:1;white-space:nowrap}
+    .bracket-final{border:2px solid var(--color-brand-gold);box-shadow:0 9px 22px rgba(31,51,38,.12)}
+    .bracket-final>.bracket-match-meta{background:#e8ddbb;color:#435536}
+    @media(max-width:760px){
+      .league-bracket-scroll{overflow:visible}
+      .league-bracket{display:grid;grid-template-columns:1fr;min-width:0;gap:36px}
+      .bracket-round>header{margin-bottom:14px}
+      .bracket-round>div,.bracket-round:nth-child(2)>div,.bracket-round:nth-child(3)>div{gap:12px}
+      .bracket-match>div{min-height:46px}
+    }
   `,
   `
     .league-ranking-criteria{display:grid;gap:18px;margin:-8px 0 28px;border:1px solid var(--color-brand-border);border-left:5px solid var(--color-brand-gold);border-radius:12px;padding:20px 22px;background:var(--color-brand-paper);box-shadow:0 10px 28px rgba(34,53,38,.045)}
@@ -203,7 +235,6 @@ import type { LeagueMatch, LeaguePayload, LeagueTab } from './league.models';
     .league-table-tools{display:none}
     .league-table-hint{display:none;margin:0;border-bottom:1px solid var(--color-brand-border);padding:9px 18px;background:#fff6d9;color:#6f551a;font-size:.7rem;font-weight:750}
     .league-table-scroll{overscroll-behavior-inline:contain;scrollbar-gutter:stable;scrollbar-width:thin;touch-action:pan-x pan-y}
-    .bracket-match div.withdrawn strong,.league-score-row.withdrawn strong{text-decoration:line-through;text-decoration-thickness:2px;opacity:.58}
     .league-table-scroll table{min-width:1020px;font-variant-numeric:tabular-nums}
     .league-table-scroll th:nth-child(2){width:240px;max-width:240px;box-shadow:7px 0 10px -10px rgba(20,40,27,.8);white-space:normal;overflow-wrap:anywhere}
     .league-table-scroll th:last-child,.league-table-scroll td:last-child{position:sticky;right:0;z-index:2;min-width:68px;background:var(--color-brand-paper);box-shadow:-7px 0 10px -10px rgba(20,40,27,.8)}
@@ -270,7 +301,7 @@ export class LeaguePage implements OnInit {
   readonly matchdays = [1, 2, 3, 4, 5, 6, 7];
   readonly tabs: Array<{ id: LeagueTab; label: string }> = [
     { id: 'summary', label: 'Resumen' }, { id: 'zones', label: 'Zonas' }, { id: 'matches', label: 'Partidos' },
-    { id: 'standings', label: 'Posiciones' }, { id: 'bracket', label: 'Cruces' }
+    { id: 'standings', label: 'Posiciones' }, { id: 'bracket', label: 'Eliminatorias' }
   ];
 
   ngOnInit() {
@@ -312,22 +343,6 @@ export class LeaguePage implements OnInit {
   stageLabel(stage: string) { return ({ GROUP_STAGE: 'Fase de zonas', ROUND_OF_16: 'Octavos de final', QUARTERFINAL: 'Cuartos de final', SEMIFINAL: 'Semifinales', FINAL: 'Final' } as Record<string, string>)[stage] ?? stage; }
   statusLabel(status: string) { return ({ SCHEDULED: 'Programado', LIVE: 'En juego', FINISHED: 'Finalizado', RESCHEDULED: 'Reprogramado', SUSPENDED: 'Suspendido', PENDING: 'Pendiente' } as Record<string, string>)[status] ?? status; }
   signed(value: number) { return value > 0 ? `+${value}` : String(value); }
-  isWithdrawnPair(name?: string | null) {
-    return name === 'Auger - Martinez' || name === 'Prunesti - Britos';
-  }
-  bracketPairLabel(match: LeagueMatch, side: 'HOME' | 'AWAY') {
-    const pair = side === 'HOME' ? match.homePair : match.awayPair;
-    if (pair?.displayName) return pair.displayName;
-    if (match.code === 'C2' && side === 'AWAY') return 'Vaca - Arrieta';
-    if (match.code === 'C3' && side === 'HOME') return 'Rodriguez Teruel - Ponce';
-    return (side === 'HOME' ? match.homePlaceholder : match.awayPlaceholder) || 'Pareja a confirmar';
-  }
-  matchScheduleLabel(match: LeagueMatch) {
-    if (['ROUND_OF_16', 'QUARTERFINAL'].includes(match.stage)) return 'Desde el 18/10 hasta el 31/10';
-    if (match.stage === 'SEMIFINAL') return `1/11 · ${match.code === 'S1' ? '19:00' : '20:00'}`;
-    if (match.stage === 'FINAL') return '1/11 · 21:00';
-    return `${match.scheduledDate ? this.formatDate(match.scheduledDate) : 'Fecha a confirmar'} · ${match.scheduledTime || 'Hora a confirmar'}`;
-  }
   formatDate(value: string) {
     const date = new Date(`${value}T12:00:00-03:00`);
     return new Intl.DateTimeFormat('es-AR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Argentina/Cordoba' }).format(date).replace('.', '');

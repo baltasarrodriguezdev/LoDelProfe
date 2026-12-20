@@ -7,14 +7,20 @@ import jwt from 'jsonwebtoken';
 import { app } from '../src/app.js';
 import { config } from '../src/config.js';
 import { prisma } from '../src/prisma/client.js';
-import { buildBookingNotification } from '../src/services/push-notification.service.js';
+import {
+  buildBookingNotification,
+  buildBookingRequestNotification,
+  buildPasswordResetNotification,
+  buildPendingUserNotification,
+  notifyPendingUser
+} from '../src/services/push-notification.service.js';
 
 const db = prisma as any;
 const server = createServer(app);
 let baseUrl = '';
 
 const token = (userId: number, role: 'CLIENT' | 'ADMIN' | 'SUPERADMIN') =>
-  jwt.sign({ userId, role, scope: 'full' }, config.jwtSecret, { expiresIn: '5m' });
+  jwt.sign({ userId, role }, config.jwtSecret, { expiresIn: '5m' });
 
 const headers = (userId: number, role: 'CLIENT' | 'ADMIN' | 'SUPERADMIN') => ({
   authorization: `Bearer ${token(userId, role)}`,
@@ -96,22 +102,40 @@ test('un administrador registra y elimina únicamente su dispositivo', async () 
 });
 
 test('construye avisos accionables sin exponer datos sensibles', () => {
-  const booking = buildBookingNotification('BOOKING_CREATED', {
+  const bookingInput = {
     id: 44,
     clientName: 'Juan Pérez',
     startTime: new Date('2030-01-15T23:00:00.000Z'),
     endTime: new Date('2030-01-16T00:30:00.000Z'),
     status: 'CONFIRMED'
-  });
+  };
+  const booking = buildBookingNotification('BOOKING_CREATED', bookingInput);
   assert.equal(booking.title, 'Nuevo turno reservado');
   assert.match(booking.body, /Juan Pérez/);
   assert.match(booking.body, /20:00 a 21:30/);
   assert.equal(booking.url, '/admin?date=2030-01-15&booking=44');
 
+  const pendingBooking = buildBookingNotification('BOOKING_CREATED', { ...bookingInput, status: 'PENDING' });
+  assert.equal(pendingBooking.title, 'Turno pendiente de confirmación');
+
+  const pendingUser = buildPendingUserNotification({ id: 8, firstName: 'Ana', lastName: 'Gómez' });
+  assert.equal(pendingUser.title, 'Nuevo usuario pendiente');
+  assert.equal(pendingUser.url, '/admin/seguridad');
+  assert.doesNotMatch(pendingUser.body, /teléfono|contraseña|código/i);
+
+  const firstRequest = buildBookingRequestNotification({ id: 'req-8', startTime: new Date('2030-01-15T23:00:00.000Z'), user: { firstName: 'Ana', lastName: 'Gómez' } });
+  assert.equal(firstRequest.title, 'Teléfono por verificar');
+  assert.equal(firstRequest.url, '/admin/seguridad');
+  assert.match(firstRequest.body, /20:00/);
+  assert.doesNotMatch(firstRequest.body, /código|contraseña/i);
+
+  const recovery = buildPasswordResetNotification({ id: 'reset-8', user: { firstName: 'Ana', lastName: 'Gómez' } });
+  assert.equal(recovery.title, 'Recuperación de cuenta pendiente');
+  assert.equal(recovery.url, '/admin/seguridad');
 });
 
 
-test('booking creation and cancellation send Web Push without an admin connection', async t => {
+test('booking creation, cancellation and pending first request send Web Push without an admin connection', async t => {
   const previous = { ...config.webPush };
   Object.assign(config.webPush, { enabled: true, publicKey: 'test', privateKey: 'test', subject: 'mailto:test@example.com' });
   t.mock.method(webPush, 'setVapidDetails', () => undefined);
@@ -130,10 +154,12 @@ test('booking creation and cancellation send Web Push without an admin connectio
   const booking = { id: 80, courtId: 1, userId: 3, clientName: 'Ana Perez',
     startTime: new Date('2030-01-15T20:00:00Z'), endTime: new Date('2030-01-15T21:00:00Z'), status: 'CONFIRMED' };
   stub('booking', 'findUnique', async () => booking);
+  stub('user', 'findUnique', async () => ({ id: 82, firstName: 'Ana', lastName: 'Perez', role: 'CLIENT', phoneVerified: false }));
   try {
     await publishBookingChange('BOOKING_CREATED', booking);
     await publishBookingChange('BOOKING_CANCELLED', { ...booking, status: 'CANCELLED' });
+    await notifyPendingUser(82);
     assert.deepEqual(sent.map(payload => payload.notification.title),
-      ['Nuevo turno reservado', 'Turno cancelado']);
+      ['Nuevo turno reservado', 'Turno cancelado', 'Nuevo usuario pendiente']);
   } finally { Object.assign(config.webPush, previous); }
 });
